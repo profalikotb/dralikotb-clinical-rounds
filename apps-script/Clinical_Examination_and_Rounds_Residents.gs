@@ -1,0 +1,1086 @@
+const TITLE = 'Clinical Examination and Rounds';
+const ZONE = 'Africa/Cairo';
+const ADMISSION = [
+  ['admissionId', 'Admission ID', 'text', true],
+  ['patientName', 'Patient name', 'text'],
+  ['age', 'Age', 'text', false, 'e.g. 34 years or 6 months'],
+  ['sex', 'Sex', ['Male', 'Female']],
+  ['specialty', 'Specialty', 'text'],
+  ['ward', 'Ward', 'text'],
+  ['room', 'Room', 'text'],
+  ['admissionDate', 'Admission date', 'date'],
+  ['presentingComplaint', 'Presenting complaint', 'textarea'],
+  ['workingDiagnosis', 'Working diagnosis', 'textarea'],
+];
+// Operative data: stored once per admission and shown in every follow-up note with the POD.
+const OPERATION = [
+  ['operationDate', 'Operation date', 'date'],
+  ['surgeon', 'Surgeon', 'text'],
+  ['procedure', 'Procedure', 'textarea', false, 'e.g. L4-L5 decompression and TLIF, pedicle screws L4-L5'],
+  ['operativeFindings', 'Operative findings', 'textarea', false, 'Key intraoperative findings'],
+  ['intraopEvents', 'Intraoperative events and complications', 'textarea', false,
+    'Blood loss, dural tear, neuromonitoring changes, or none'],
+  ['postopInstructions', 'Postoperative instructions', 'textarea', false,
+    'Drain, mobilisation, brace, antibiotics, wound care'],
+];
+const PATIENT = [...ADMISSION, ...OPERATION];
+const DEFAULT_SURGEON = 'Prof. Dr. Ali Kotb';
+const REVIEW = [
+  ['reviewAt', 'Review date and time (Cairo)', 'datetime-local', true],
+  ['reviewType', 'Review type', ['Admission assessment', 'Daily round', 'Preoperative review',
+    'Postoperative review', 'Discharge assessment', 'Other'], true],
+  ['intervalHistory', 'Follow-up Data', 'textarea', false, 'Symptoms, events, procedure or POD if relevant'],
+  ['generalExam', 'General examination', 'textarea'],
+  ['focusedExam', 'Focused examination', 'textarea', false,
+    'Findings relevant to the specialty. Record unexamined items explicitly.'],
+  ['investigations', 'Investigations', 'textarea'],
+  ['assessment', 'Assessment', 'textarea'],
+  ['plan', 'Plan and pending actions', 'textarea'],
+];
+// One-tap phrases under each field. Edit freely; they only insert text.
+const QUICK = {
+  intraopEvents: ['Uneventful', 'Minimal blood loss', 'No dural tear', 'Dural tear repaired',
+    'Stable neuromonitoring', 'Drain inserted'],
+  postopInstructions: ['Mobilise POD 1', 'Drain to gravity', 'Brace when upright', 'Antibiotics 24 hours',
+    'Log roll', 'Wound check POD 2', 'Stitch removal day 14'],
+  intervalHistory: ['No new complaints', 'Pain controlled', 'Afebrile', 'No seizures', 'Headache improving',
+    'Tolerating oral diet', 'Mobilising', 'Bowels and bladder normal'],
+  generalExam: ['Conscious, oriented', 'GCS 15/15', 'Vitals stable', 'Afebrile', 'No pallor',
+    'Chest clear', 'Calves soft, non-tender'],
+  focusedExam: ['Pupils equal and reactive', 'No new focal deficit', 'Power 5/5 all limbs', 'Sensation intact',
+    'Sphincters intact', 'Wound clean and dry', 'Drain in situ'],
+  investigations: ['CBC', 'Electrolytes', 'Coagulation profile', 'CT brain', 'MRI', 'Results pending'],
+  assessment: ['Stable', 'Improving', 'Static', 'Deteriorating, senior informed'],
+  plan: ['Continue current management', 'Analgesia', 'DVT prophylaxis', 'Mobilise', 'Repeat labs',
+    'Remove drain', 'Discuss with consultant', 'Plan discharge'],
+};
+// Copied by "Carry forward" (Follow-up Data and Assessment are left out so they are written fresh).
+const CARRY = ['generalExam', 'focusedExam', 'investigations', 'plan'];
+
+function keys_(fields) {
+  return fields.map(field => field[0]);
+}
+
+function noteHeaders_() {
+  return ['Review ID', 'Saved at (Cairo)', ...keys_(PATIENT), ...keys_(REVIEW), 'Generated note'];
+}
+
+function withLock_(action) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const result = action();
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Run once from Extensions → Apps Script in the destination spreadsheet (re-run after adding fields).
+function setup() {
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book) throw new Error('Open Apps Script from the destination spreadsheet.');
+  withLock_(() => {
+    const admissions = book.getSheetByName('Admissions') || book.insertSheet('Admissions');
+    const notes = book.getSheetByName('ProgressNotes') || book.insertSheet('ProgressNotes');
+    checkHeaders_(admissions, ['admissionId']);
+    checkHeaders_(notes, ['Review ID', 'admissionId']);
+    extendHeaders_(admissions, keys_(PATIENT));
+    extendHeaders_(notes, noteHeaders_());
+
+    // Keep previous clinical data and remove only the obsolete Admissions column.
+    // ProgressNotes retains its historical hospitalNo values.
+    const oldHospitalColumn = headers_(admissions).indexOf('hospitalNo');
+    if (oldHospitalColumn !== -1) admissions.deleteColumn(oldHospitalColumn + 1);
+    PropertiesService.getScriptProperties().setProperty('CLINICAL_ROUNDS_BOOK_ID', book.getId());
+  });
+}
+
+function headers_(sheet) {
+  return sheet.getLastColumn()
+    ? sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
+    : [];
+}
+
+function checkHeaders_(sheet, required) {
+  if (!sheet.getLastRow()) return;
+  const names = headers_(sheet);
+  if (required.some(key => !names.includes(key)) ||
+      names.filter(Boolean).length !== new Set(names.filter(Boolean)).size) {
+    throw new Error('Unexpected or duplicate headers in ' + sheet.getName() + '.');
+  }
+}
+
+function requireHeaders_(sheet, names, required) {
+  const missing = required.filter(key => !names.includes(key));
+  if (missing.length) {
+    throw new Error('Spreadsheet needs updating: run setup once from the Apps Script editor (missing ' +
+      missing.join(', ') + ' in ' + sheet.getName() + ').');
+  }
+}
+
+function extendHeaders_(sheet, required) {
+  const names = headers_(sheet);
+  const missing = required.filter(key => !names.includes(key));
+  const needed = names.length + missing.length - sheet.getMaxColumns();
+  if (needed > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), needed);
+  if (missing.length) sheet.getRange(1, names.length + 1, 1, missing.length).setValues([missing]);
+  sheet.setFrozenRows(1);
+}
+
+function book_() {
+  const id = PropertiesService.getScriptProperties().getProperty('CLINICAL_ROUNDS_BOOK_ID');
+  if (!id) throw new Error('Run setup in the spreadsheet before using this version.');
+  return SpreadsheetApp.openById(id);
+}
+
+function admissionId_(value) {
+  const id = String(value ?? '').trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) {
+    throw new Error('Enter an admission ID using letters, digits, hyphens or underscores, starting with a letter or digit.');
+  }
+  return id;
+}
+
+function find_(sheet, names, key, value) {
+  const count = sheet.getLastRow() - 1;
+  if (count < 1) return 0;
+  const col = names.indexOf(key) + 1;
+  if (!col) throw new Error('Run setup to update the spreadsheet headers.');
+  const match = sheet.getRange(2, col, count, 1).createTextFinder(value)
+    .matchCase(true).matchEntireCell(true).findNext();
+  return match ? match.getRow() : 0;
+}
+
+function record_(sheet, names, row) {
+  const values = sheet.getRange(row, 1, 1, names.length).getDisplayValues()[0];
+  return Object.fromEntries(names.map((key, index) => [key, values[index]]));
+}
+
+function admissionFields_(record) {
+  const data = Object.fromEntries(keys_(PATIENT).map(key => [key, record[key] || '']));
+  // Map older entries for display without changing their historical notes.
+  data.sex = ({Man: 'Male', Woman: 'Female'})[data.sex] || data.sex;
+  data.workingDiagnosis = data.workingDiagnosis || record.indication || '';
+  return data;
+}
+
+// Kept for compatibility with older front ends.
+function getAdmission(id) {
+  id = admissionId_(id);
+  const sheet = book_().getSheetByName('Admissions');
+  const names = headers_(sheet);
+  const row = find_(sheet, names, 'admissionId', id);
+  return row ? admissionFields_(record_(sheet, names, row)) : null;
+}
+
+function loadAdmission(id) {
+  id = admissionId_(id);
+  const book = book_();
+  const sheet = book.getSheetByName('Admissions');
+  const names = headers_(sheet);
+  const row = find_(sheet, names, 'admissionId', id);
+  if (!row) return null;
+  return {admission: admissionFields_(record_(sheet, names, row)), history: history_(book, id)};
+}
+
+// Latest reviews for one admission, newest first.
+function history_(book, id, limit = 8) {
+  const notes = book.getSheetByName('ProgressNotes');
+  const names = headers_(notes);
+  const count = notes.getLastRow() - 1;
+  const col = names.indexOf('admissionId') + 1;
+  if (count < 1 || !col) return [];
+  const rows = notes.getRange(2, col, count, 1).createTextFinder(id)
+    .matchCase(true).matchEntireCell(true).findAll().map(cell => cell.getRow());
+  return rows.slice(-limit).map(row => {
+    const rec = record_(notes, names, row);
+    const item = {note: rec['Generated note'] || '', savedAt: rec['Saved at (Cairo)'] || ''};
+    for (const key of keys_(REVIEW)) item[key] = rec[key] || '';
+    return item;
+  }).sort((a, b) => (b.reviewAt + b.savedAt).localeCompare(a.reviewAt + a.savedAt));
+}
+
+// Ward list: every admission with its latest review, most recently seen first.
+function listAdmissions() {
+  const book = book_();
+  const admissions = book.getSheetByName('Admissions');
+  const notes = book.getSheetByName('ProgressNotes');
+  const names = headers_(admissions);
+  const aCount = admissions.getLastRow() - 1;
+  if (aCount < 1) return [];
+  const rows = admissions.getRange(2, 1, aCount, names.length).getDisplayValues();
+
+  const latest = {};
+  const noteNames = headers_(notes);
+  const nCount = notes.getLastRow() - 1;
+  const cols = ['admissionId', 'reviewAt', 'reviewType'].map(key => noteNames.indexOf(key));
+  if (nCount > 0 && cols.every(index => index >= 0)) {
+    const [ids, times, types] = cols.map(index => notes.getRange(2, index + 1, nCount, 1).getDisplayValues());
+    // Rows are appended in save order, so the last row per admission is the latest action,
+    // even when a review was back-dated (e.g. a discharge entered with an earlier time).
+    ids.forEach(([id], i) => {
+      if (!id) return;
+      const entry = latest[id] || (latest[id] = {at: '', type: '', count: 0});
+      entry.count++;
+      entry.at = times[i][0];
+      entry.type = types[i][0];
+    });
+  }
+
+  return rows.map(values => {
+    const rec = Object.fromEntries(names.map((key, index) => [key, values[index]]));
+    const item = admissionFields_(rec);
+    const last = latest[item.admissionId] || {at: '', type: '', count: 0};
+    return {...item, lastAt: last.at, lastType: last.type, reviews: last.count,
+      discharged: last.type === 'Discharge assessment'};
+  }).filter(item => item.admissionId)
+    .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+    .slice(0, 300);
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Runs on both server and client (injected with toString), so it must stay self-contained.
+function makeNote(data) {
+  const line = (label, value) => value ? label + ': ' + value : '';
+  const dmy = v => /^\d{4}-\d{2}-\d{2}/.test(v || '') ? v.slice(8, 10) + '/' + v.slice(5, 7) + '/' + v.slice(0, 4) : '';
+  const t12 = v => {
+    const m = /T(\d{2}):(\d{2})/.exec(v || '');
+    if (!m) return '';
+    const h = Number(m[1]);
+    return String(h % 12 || 12).padStart(2, '0') + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM');
+  };
+  const days = (from, to) => {
+    if (!from || !to) return null;
+    const d = Math.round((Date.parse(to.slice(0, 10) + 'T00:00:00Z') - Date.parse(from.slice(0, 10) + 'T00:00:00Z')) / 864e5);
+    return Number.isFinite(d) && d >= 0 ? d : null;
+  };
+  const day = days(data.admissionDate, data.reviewAt);
+  const pod = days(data.operationDate, data.reviewAt);
+  const header = [
+    data.reviewType || 'Progress note',
+    [dmy(data.reviewAt), t12(data.reviewAt)].filter(Boolean).join(' '),
+    day !== null ? 'Hospital day ' + (day + 1) : '',
+    pod !== null ? 'POD ' + pod : '',
+  ].filter(Boolean).join(' · ');
+  const patient = [
+    data.patientName, line('Admission ID', data.admissionId),
+    line('Age', data.age), data.sex,
+  ].filter(Boolean).join(' · ');
+  const location = [
+    data.specialty, data.ward ? 'Ward ' + data.ward : '',
+    data.room ? 'Room ' + data.room : '',
+  ].filter(Boolean).join(' · ');
+  const dates = line('Admitted', dmy(data.admissionDate));
+  const hasOp = !!(data.operationDate || data.procedure || data.operativeFindings);
+  const operated = hasOp ? [dmy(data.operationDate), data.surgeon ? 'Surgeon: ' + data.surgeon : ''].filter(Boolean).join(' · ') : '';
+  const sections = [
+    [header, patient, location, dates],
+    [line('Presenting complaint', data.presentingComplaint),
+     line('Working diagnosis', data.workingDiagnosis)],
+    [line('Operation', operated), line('Procedure', data.procedure),
+     line('Operative findings', data.operativeFindings),
+     line('Intraoperative events', data.intraopEvents),
+     line('Postoperative instructions', data.postopInstructions)],
+    [line('Follow-up Data', data.intervalHistory),
+     line('General examination', data.generalExam),
+     line('Focused examination', data.focusedExam),
+     line('Investigations', data.investigations)],
+    [line('Assessment', data.assessment), line('Plan and pending actions', data.plan)],
+  ];
+  return sections.map(lines => lines.filter(Boolean).join('\n')).filter(Boolean).join('\n\n');
+}
+
+// Stops spreadsheet formula injection from clinical text.
+function safe_(value) {
+  value = String(value ?? '');
+  return /^\s*[=+@-]/.test(value) || value.startsWith("'") ? "'" + value : value;
+}
+
+function writeRow_(sheet, names, data) {
+  const values = names.map(key => safe_(data[key]));
+  const range = sheet.getRange(sheet.getLastRow() + 1, 1, 1, names.length);
+  range.setNumberFormat('@');
+  range.setValues([values]);
+}
+
+function saveReview(payload) {
+  const data = {};
+  for (const [key, label, type, required] of [...PATIENT, ...REVIEW]) {
+    const value = String(payload[key] ?? '').trim();
+    if (required && !value) throw new Error(label + ' is required.');
+    if (value.length > (type === 'textarea' ? 5000 : 200)) throw new Error(label + ' is too long.');
+    if (value && Array.isArray(type) && !type.includes(value)) throw new Error('Select a valid ' + label + '.');
+    data[key] = value;
+  }
+  data.admissionId = admissionId_(data.admissionId);
+  if (data.admissionDate && !validDate(data.admissionDate)) throw new Error('Enter a valid admission date.');
+  if (data.operationDate && !validDate(data.operationDate)) throw new Error('Enter a valid operation date.');
+  if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.reviewAt) ||
+      !validDate(data.reviewAt.slice(0, 10))) throw new Error('Enter a valid review date and time.');
+  if (data.admissionDate && data.reviewAt.slice(0, 10) < data.admissionDate) {
+    throw new Error('Review date must be on or after the admission date.');
+  }
+  if (data.surgeon === DEFAULT_SURGEON && !data.operationDate && !data.procedure && !data.operativeFindings) {
+    data.surgeon = '';
+  }
+  if (!REVIEW.slice(2).some(([key]) => data[key])) throw new Error('Enter at least one clinical entry.');
+  const id = String(payload.reviewId || '');
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid review ID.');
+
+  return withLock_(() => {
+    const book = book_();
+    const admissions = book.getSheetByName('Admissions');
+    const notes = book.getSheetByName('ProgressNotes');
+    const admissionHeaders = headers_(admissions);
+    const noteHeaders = headers_(notes);
+    requireHeaders_(admissions, admissionHeaders, keys_(PATIENT));
+    requireHeaders_(notes, noteHeaders, noteHeaders_());
+    const savedRow = find_(notes, noteHeaders, 'Review ID', id);
+    if (savedRow) return {note: record_(notes, noteHeaders, savedRow)['Generated note'], duplicate: true};
+
+    const row = find_(admissions, admissionHeaders, 'admissionId', data.admissionId);
+    if (row) {
+      const previous = record_(admissions, admissionHeaders, row);
+      const current = admissionFields_(previous);
+      if (current.patientName && data.patientName && current.patientName !== data.patientName) {
+        throw new Error('Patient name differs for this admission ID. Load the admission or use a different ID.');
+      }
+      // Preserve omitted details and update only populated admission fields.
+      for (const key of keys_(PATIENT)) {
+        data[key] = data[key] || current[key];
+        if (data[key] !== previous[key]) {
+          admissions.getRange(row, admissionHeaders.indexOf(key) + 1).setNumberFormat('@').setValue(safe_(data[key]));
+        }
+      }
+    } else {
+      writeRow_(admissions, admissionHeaders, data);
+    }
+
+    const note = makeNote(data);
+    writeRow_(notes, noteHeaders, {
+      ...data, 'Review ID': id,
+      'Saved at (Cairo)': Utilities.formatDate(new Date(), ZONE, 'yyyy-MM-dd HH:mm:ss'),
+      'Generated note': note,
+    });
+    return {note, admission: admissionFields_(data), history: history_(book, data.admissionId)};
+  });
+}
+
+function esc_(value) {
+  return String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+}
+
+function fields_(fields) {
+  return fields.map(([key, label, type, required, help]) => {
+    const id = 'f-' + key;
+    const req = required ? ' required' : '';
+    const star = required ? ' <b class="req">*</b>' : '';
+    const hint = help ? ' placeholder="' + esc_(help) + '"' : '';
+    const wide = type === 'textarea' || (Array.isArray(type) && type.length > 3);
+    let head, input;
+    if (Array.isArray(type)) {
+      head = '<span class="flabel" id="' + id + '">' + esc_(label) + star + '</span>';
+      input = '<div class="pills" role="radiogroup" aria-labelledby="' + id + '">' + type.map(value =>
+        '<label class="pill"><input type="radio" name="' + key + '" value="' + esc_(value) + '"' + req + '><span>' +
+        esc_(value) + '</span></label>').join('') + '</div>';
+    } else {
+      head = '<label class="flabel" for="' + id + '">' + esc_(label) + star + '</label>';
+      input = type === 'textarea'
+        ? '<textarea id="' + id + '" name="' + key + '" rows="2" maxlength="5000"' + req + hint + '></textarea>'
+        : '<input id="' + id + '" name="' + key + '" type="' + type + '" maxlength="200"' + req + hint + '>';
+    }
+    const chips = QUICK[key] ? '<div class="chips">' + QUICK[key].map(text =>
+      '<button type="button" class="chip" data-for="' + key + '" data-text="' + esc_(text) + '">+ ' + esc_(text) +
+      '</button>').join('') + '</div>' : '';
+    return '<div class="field' + (wide ? ' wide' : '') + '">' + head + input + chips + '</div>';
+  }).join('');
+}
+
+function doGet() {
+  const config = {
+    zone: ZONE,
+    surgeon: DEFAULT_SURGEON,
+    review: keys_(REVIEW),
+    notes: keys_(REVIEW).slice(2),
+    carry: CARRY,
+  };
+  return HtmlService.createHtmlOutput(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+:root{color-scheme:light;--ink:#13263b;--muted:#5a6d84;--line:#dde6f0;--bg:#eef3f8;--blue:#245bd5;--blue-soft:#e9f0ff;
+  --teal:#087f77;--teal-soft:#e2f5f1;--purple:#5b3fa6;--purple-soft:#f1ebff;--amber:#9a5800;--amber-soft:#fff4df;
+  --green:#11703f;--green-soft:#e3f6ea;--red:#a1262d;--red-soft:#fdecec;--r:14px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:9px clamp(12px,2.5vw,28px);background:linear-gradient(110deg,#132b52,#1f448a 60%,#1d6f80);color:#fff;
+  box-shadow:0 4px 18px #13294d33}
+.brand{display:flex;align-items:center;gap:11px;min-width:0}
+.mark{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:#ffffff22;
+  border:1px solid #ffffff4d;font-size:23px;font-weight:700}
+h1{margin:0;font-size:clamp(1rem,2vw,1.25rem);letter-spacing:-.02em;line-height:1.2;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+#clock{display:block;font-size:.76rem;opacity:.8}
+.wrap{max-width:1500px;margin:auto;padding:14px clamp(10px,2vw,24px) 96px}
+.app{display:grid;grid-template-columns:285px minmax(0,1fr);gap:14px;align-items:start}
+.main{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:14px;align-items:start}
+.stack{display:grid;gap:14px;min-width:0}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);box-shadow:0 3px 14px #142d550a;overflow:hidden;min-width:0}
+.card-head{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--blue-soft);color:#21459f;
+  border-bottom:1px solid #dbe5fb}
+.review .card-head{background:var(--teal-soft);color:#076860;border-color:#cdebe5}
+.note .card-head{background:var(--purple-soft);color:#4e3391;border-color:#e5dbfa}
+.op .card-head{background:#fff1e6;color:#8a3f00;border-color:#f6dcc4}
+.main>*,.stack>*,.grid>*,form,details{min-width:0}
+.stack{contain:inline-size}
+.hist .card-head{background:#f3f5f9;color:#3b4d66;border-color:var(--line)}
+h2{margin:0;font-size:1rem;letter-spacing:-.01em;flex:1}
+.card-body{padding:14px 16px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+.wide{grid-column:1/-1}
+.field{display:grid;align-content:start;gap:5px;min-width:0}
+.flabel{font-weight:650;font-size:.85rem;color:#2a3e58}
+.req{color:var(--red)}
+input,textarea,select,button{font:inherit;color:inherit}
+input:not([type=radio]):not([type=checkbox]),textarea{width:100%;min-width:0;background:#f8faff;border:1px solid #c8d5e4;
+  border-radius:9px;padding:9px 11px;font-size:16px;min-height:42px;transition:border-color .15s,background .15s}
+input:not([type=radio]):not([type=checkbox]):focus,textarea:focus{background:#fff;border-color:#7da0ea}
+textarea{resize:vertical;line-height:1.45;overflow:hidden}
+textarea.carried{background:var(--amber-soft);border-color:#ecbd6f}
+::placeholder{color:#97a6b8}
+:focus-visible{outline:3px solid #356ce2;outline-offset:2px}
+button{cursor:pointer;min-height:40px;padding:7px 13px;font-weight:650;font-size:.88rem;border:1px solid #cbd9eb;
+  border-radius:9px;background:#f5f8ff;color:#254681;transition:background .15s}
+button:hover:not(:disabled){background:#e6eeff}
+button:disabled{cursor:default;opacity:.55}
+.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
+.primary:hover:not(:disabled){background:#1948b8}
+.top .ghost{background:#ffffff1f;color:#fff;border-color:#ffffff55}
+.top .ghost:hover{background:#ffffff33}
+.icon{min-height:32px;padding:2px 9px;font-size:1rem}
+kbd{font:600 .68rem system-ui;padding:1px 5px;border-radius:5px;background:#ffffff2e;margin-inline-start:6px}
+.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.actions .primary{flex:1 1 100%}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{position:relative;display:inline-flex}
+.pill input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pill span{display:inline-flex;align-items:center;min-height:36px;padding:5px 13px;border:1px solid #c9d6e6;border-radius:99px;
+  background:#f8faff;font-size:.84rem;font-weight:600;color:#2c4a75;transition:all .15s}
+.pill:hover span{border-color:#8fb0e8}
+.pill input:checked+span{background:var(--teal);border-color:var(--teal);color:#fff}
+.pill input:focus-visible+span{outline:3px solid #356ce2;outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{min-height:28px;padding:2px 10px;border-radius:99px;font-size:.76rem;font-weight:600;background:#f3f6fa;
+  border:1px dashed #c3d2e4;color:#3d5a80}
+.chip:hover:not(:disabled){background:var(--teal-soft);border:1px solid #9fd8cd;color:var(--teal)}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:11px 16px;border-radius:var(--r);background:#fff;
+  border:1px solid var(--line);border-inline-start:5px solid var(--blue);box-shadow:0 3px 14px #142d550a}
+.banner strong{font-size:1.05rem;margin-inline-end:4px}
+.tag{font-size:.76rem;padding:2px 9px;border-radius:99px;background:#eef2f8;color:#43566f;font-weight:650}
+.tag.day{background:var(--blue-soft);color:var(--blue)}
+.tag.pod{background:var(--purple-soft);color:var(--purple)}
+.banner .dx{flex-basis:100%;font-size:.84rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.adm>summary{list-style:none;cursor:pointer}
+details.adm>summary::-webkit-details-marker{display:none}
+details.adm>summary::after{content:"▾";font-size:1rem;transition:transform .2s}
+details.adm:not([open])>summary::after{transform:rotate(-90deg)}
+details.adm:not([open])>summary{border-bottom:0}
+.hint{font-size:.76rem;font-weight:500;opacity:.75}
+.progress{display:flex;align-items:center;gap:8px;font-size:.78rem;font-weight:650}
+.bar{width:84px;height:6px;border-radius:9px;background:#c9e7e0;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--teal);transition:width .25s}
+.carry{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:12px;padding:9px 11px;border-radius:10px;
+  background:var(--amber-soft);border:1px solid #f1d49e}
+.carry button{background:#fff;border-color:#ecc57e;color:#7a4700}
+.carry small{color:var(--amber);font-size:.78rem}
+.roster-card{position:sticky;top:68px;max-height:calc(100vh - 84px);display:flex;flex-direction:column}
+.roster-card .card-body{display:grid;gap:8px;grid-template-rows:auto auto minmax(0,1fr);min-height:0;overflow:hidden}
+.count{font-size:.76rem;font-weight:650;opacity:.75}
+.toggle{display:flex;align-items:center;gap:7px;font-size:.8rem;color:var(--muted);cursor:pointer}
+.roster{display:grid;gap:6px;align-content:start;overflow:auto;padding:2px;min-height:0}
+.pt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 8px;width:100%;text-align:start;padding:8px 10px;
+  border:1px solid var(--line);border-radius:11px;background:#fbfcff;font-weight:400;min-height:0}
+.pt:hover:not(:disabled){border-color:#b5c9ef;background:var(--blue-soft)}
+.pt.active{border-color:var(--blue);background:#f2f6ff;box-shadow:0 0 0 2px #245bd51f}
+.pt-name{font-weight:700;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-meta,.pt-dx{grid-column:1/-1;font-size:.76rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-dx{color:#3f5370}
+.badge{align-self:center;font-size:.68rem;font-weight:750;padding:1px 8px;border-radius:99px;white-space:nowrap}
+.badge.ok{background:var(--green-soft);color:var(--green)}
+.badge.due{background:var(--amber-soft);color:var(--amber)}
+.badge.off{background:#eef1f5;color:#66768a}
+.muted{color:var(--muted);font-size:.84rem;margin:4px 2px}
+.note{overflow:visible}
+.note .card-head{border-radius:var(--r) var(--r) 0 0}
+.note-actions{position:sticky;top:58px;z-index:3;margin:-14px -16px 12px;padding:12px 16px;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 6px 12px -10px #142d5540}
+pre{margin:0;padding:13px 14px;border:1px solid #e2dcf1;background:#fbf9ff;border-radius:11px;color:#24334d;font:inherit;
+  font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.hist details{border:1px solid var(--line);border-radius:10px;margin-bottom:7px;background:#fbfcfe}
+.hist summary{cursor:pointer;padding:8px 11px;font-size:.84rem;font-weight:650;color:#30455f}
+.hist pre{border:0;border-top:1px solid var(--line);border-radius:0 0 10px 10px;max-height:340px;font-size:.84rem}
+#toast{position:fixed;left:50%;bottom:22px;z-index:9;max-width:min(560px,calc(100vw - 24px));transform:translate(-50%,20px);
+  opacity:0;pointer-events:none;padding:10px 16px;border-radius:11px;background:#14253d;color:#fff;font-size:.88rem;
+  box-shadow:0 10px 30px #0d1b3040;transition:all .2s}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#toast[data-state=success]{background:#0f5f3a}
+#toast[data-state=error]{background:#8f1f26}
+#toast[data-state=warn]{background:#8a4f00}
+body.busy .save-btn .lbl::after{content:"…"}
+.mobilebar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:6;gap:10px;align-items:center;
+  padding:9px 14px calc(9px + env(safe-area-inset-bottom));background:#fffffff2;backdrop-filter:blur(8px);
+  border-top:1px solid var(--line)}
+.mobilebar .primary{flex:1}
+#mProgress{font-size:.8rem;font-weight:650;color:var(--teal)}
+@media(max-width:1180px){
+  .app{grid-template-columns:1fr}
+  .roster-card{position:static;max-height:none}
+  .roster{grid-auto-flow:column;grid-auto-columns:minmax(220px,250px);overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px}
+  .pt{scroll-snap-align:start}
+}
+@media(max-width:860px){
+  .main{grid-template-columns:1fr}
+  .note{position:static}
+  pre{max-height:none}
+  .mobilebar{display:flex}
+  #toast{bottom:78px}
+  kbd{display:none}
+}
+@media(max-width:520px){
+  .grid{grid-template-columns:1fr}
+  .card-body,.card-head{padding-inline:12px}
+  .wrap{padding-inline:8px}
+  #newPt .lbl{display:none}
+}
+@media print{
+  @page{size:A4;margin:14mm}
+  body{background:#fff}
+  body *{visibility:hidden}
+  #preview,#preview *{visibility:visible}
+  #preview{position:absolute;left:0;top:0;width:100%;max-height:none;overflow:visible;border:0;background:#fff;
+    font-size:11pt;color:#000}
+}
+</style></head><body>
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true">+</span>
+    <div><h1>${TITLE}</h1><span id="clock"></span></div></div>
+  <button type="button" id="newPt" class="ghost">+ <span class="lbl">New patient</span></button>
+</header>
+<div class="wrap"><div class="app">
+<aside class="card roster-card" aria-labelledby="roster-title">
+  <div class="card-head"><h2 id="roster-title">Ward list</h2><span id="rosterCount" class="count"></span>
+    <button type="button" id="refresh" class="icon" title="Refresh list" aria-label="Refresh list">↻</button></div>
+  <div class="card-body">
+    <input id="search" type="search" placeholder="Search name, ID, ward, diagnosis ( / )" aria-label="Search patients">
+    <label class="toggle"><input type="checkbox" id="showDischarged"> Show discharged</label>
+    <div id="roster" class="roster"><p class="muted">Loading patients…</p></div>
+  </div>
+</aside>
+<form id="form" autocomplete="off" novalidate>
+<fieldset id="fields"><div class="main">
+  <div class="stack">
+    <div id="banner" class="banner" aria-live="polite"></div>
+    <details class="card adm" id="admissionCard" open>
+      <summary class="card-head"><h2>Admission details</h2><span class="hint">tap to show or hide</span></summary>
+      <div class="card-body"><div class="grid">${fields_(ADMISSION)}</div>
+        <div class="actions"><button type="button" id="loadId">Load by admission ID</button></div></div>
+    </details>
+    <details class="card adm op" id="operationCard" open>
+      <summary class="card-head"><h2>Operation</h2><span class="hint" id="opHint">add after surgery</span></summary>
+      <div class="card-body"><div class="grid">${fields_(OPERATION)}</div></div>
+    </details>
+    <section class="card review" id="review-section" aria-labelledby="review-title">
+      <div class="card-head"><h2 id="review-title">Clinical review</h2>
+        <span class="progress"><span id="progressText"></span><span class="bar"><i id="progressBar"></i></span></span></div>
+      <div class="card-body">
+        <div class="carry" id="carryBox" hidden><button type="button" id="carry">↺ Carry forward last exam and plan</button>
+          <small>Fills empty fields only. Amber fields must be checked before saving.</small></div>
+        <div class="grid">${fields_(REVIEW)}</div>
+      </div>
+    </section>
+    <section class="card hist" id="historyCard" hidden aria-labelledby="hist-title">
+      <div class="card-head"><h2 id="hist-title">Previous reviews</h2></div>
+      <div class="card-body" id="history"></div>
+    </section>
+  </div>
+  <section class="card note" id="note-section" aria-labelledby="note-title">
+    <div class="card-head"><h2 id="note-title">Note preview</h2></div>
+    <div class="card-body">
+      <div class="actions note-actions">
+        <button class="primary save-btn" type="submit"><span class="lbl">Save review</span><kbd>Ctrl S</kbd></button>
+        <button type="button" id="copy">Copy</button>
+        <button type="button" id="share">Share</button>
+        <button type="button" id="print">Print</button>
+        <button type="button" id="fresh">New review</button>
+      </div>
+      <pre id="preview" tabindex="0" aria-label="Generated note"></pre></div>
+  </section>
+</div></fieldset>
+<div class="mobilebar"><span id="mProgress"></span>
+  <button type="submit" class="primary save-btn"><span class="lbl">Save review</span></button></div>
+</form>
+</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+${makeNote.toString()}
+(${client_.toString()})(${JSON.stringify(config).replace(/</g, '\\u003c')});
+</script></body></html>`).setTitle(TITLE).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+// Browser-side app. Never called on the server; injected into the page with toString().
+function client_(C) {
+  const $ = id => document.getElementById(id);
+  const form = $('form');
+  const fields = $('fields');
+  const preview = $('preview');
+  const saveButtons = [...document.querySelectorAll('.save-btn')];
+  const DRAFT = 'clinical-rounds-draft';
+  let requestId = '';
+  let pendingPayload = null;
+  let saved = false;
+  let warnedSaved = false;
+  let current = null;
+  let roster = [];
+  let history = [];
+  let draftTimer = 0;
+  let toastTimer = 0;
+
+  const read = () => {
+    const data = {};
+    for (const [key, value] of new FormData(form)) data[key] = String(value).trim();
+    return data;
+  };
+  const filled = key => {
+    const el = form.elements[key];
+    return !!(el && String(el.value || '').trim());
+  };
+  const dmy = v => /^\d{4}-\d{2}-\d{2}/.test(v || '') ? v.slice(8, 10) + '/' + v.slice(5, 7) + '/' + v.slice(0, 4) : '';
+  const t12 = v => {
+    const m = /T(\d{2}):(\d{2})/.exec(v || '');
+    if (!m) return '';
+    const h = Number(m[1]);
+    return String(h % 12 || 12).padStart(2, '0') + ':' + m[2] + ' ' + (h < 12 ? 'AM' : 'PM');
+  };
+  const when = v => [dmy(v), t12(v)].filter(Boolean).join(' ');
+  const dayDiff = (from, to) => {
+    if (!from || !to) return null;
+    const d = Math.round((Date.parse(to.slice(0, 10) + 'T00:00:00Z') - Date.parse(from.slice(0, 10) + 'T00:00:00Z')) / 864e5);
+    return Number.isFinite(d) && d >= 0 ? d : null;
+  };
+
+  function cairoNow() {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: C.zone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date());
+    const p = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute;
+  }
+
+  function el(parent, tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+
+  function grow(area) {
+    if (!area.offsetParent) return;
+    area.style.height = 'auto';
+    area.style.height = Math.min(area.scrollHeight + 2, 520) + 'px';
+  }
+
+  function setVal(key, value) {
+    const field = form.elements[key];
+    if (!field) return;
+    if (typeof RadioNodeList !== 'undefined' && field instanceof RadioNodeList) {
+      for (const radio of field) radio.checked = radio.value === value;
+    } else {
+      field.value = value == null ? '' : value;
+      if (field.tagName === 'TEXTAREA') grow(field);
+    }
+  }
+
+  function toast(message, state) {
+    const box = $('toast');
+    box.textContent = message;
+    box.dataset.state = state || '';
+    box.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.classList.remove('show'), state === 'error' ? 9000 : 3800);
+  }
+
+  function setSaved(on) {
+    saved = on;
+    saveButtons.forEach(button => {
+      button.disabled = on;
+      button.querySelector('.lbl').textContent = on ? 'Saved ✓' : 'Save review';
+    });
+  }
+
+  function busy(on) {
+    fields.disabled = on;
+    document.body.classList.toggle('busy', on);
+    saveButtons.forEach(button => { button.disabled = on || saved; });
+  }
+
+  function fail(error) {
+    busy(false);
+    toast((error && error.message) || 'Request failed. Try again.', 'error');
+  }
+
+  function renderBanner(d) {
+    const box = $('banner');
+    box.replaceChildren();
+    el(box, 'strong', '', d.patientName || 'New patient');
+    [d.age, d.sex, d.ward && 'Ward ' + d.ward, d.room && 'Room ' + d.room].filter(Boolean)
+      .forEach(text => el(box, 'span', 'tag', text));
+    const day = dayDiff(d.admissionDate, d.reviewAt);
+    const pod = dayDiff(d.operationDate, d.reviewAt);
+    if (day !== null) el(box, 'span', 'tag day', 'Day ' + (day + 1));
+    if (pod !== null) el(box, 'span', 'tag pod', 'POD ' + pod);
+    if (d.procedure) el(box, 'span', 'dx', 'Procedure: ' + d.procedure);
+    el(box, 'span', 'dx', d.workingDiagnosis || (current ? '' : 'Enter admission details, or pick a patient from the ward list.'));
+  }
+
+  function update() {
+    const d = read();
+    preview.textContent = makeNote(d);
+    const n = C.notes.filter(filled).length;
+    $('progressText').textContent = n + '/' + C.notes.length;
+    $('progressBar').style.width = (n / C.notes.length * 100) + '%';
+    $('mProgress').textContent = n + '/' + C.notes.length + ' sections';
+    renderBanner(d);
+    $('opHint').textContent = d.operationDate || d.procedure
+      ? [dmy(d.operationDate), d.procedure].filter(Boolean).join(' · ').slice(0, 70) : 'add after surgery';
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 500);
+  }
+
+  function renderRoster() {
+    const list = $('roster');
+    const query = $('search').value.trim().toLowerCase();
+    const showAll = $('showDischarged').checked;
+    const today = cairoNow().slice(0, 10);
+    const items = roster.filter(p => (showAll || !p.discharged) && (!query ||
+      [p.patientName, p.admissionId, p.ward, p.room, p.workingDiagnosis, p.specialty].join(' ').toLowerCase().includes(query)));
+    const active = roster.filter(p => !p.discharged);
+    const due = active.filter(p => (p.lastAt || '').slice(0, 10) !== today).length;
+    $('rosterCount').textContent = active.length + ' active · ' + due + ' due';
+    list.replaceChildren();
+    if (!items.length) {
+      el(list, 'p', 'muted', roster.length ? 'No matching patients.' : 'No admissions yet. Use New patient.');
+      return;
+    }
+    for (const p of items.slice(0, 80)) {
+      const seen = (p.lastAt || '').slice(0, 10) === today;
+      const day = dayDiff(p.admissionDate, today);
+      const pod = dayDiff(p.operationDate, today);
+      const item = el(list, 'button', 'pt' + (p.admissionId === current ? ' active' : ''));
+      item.type = 'button';
+      el(item, 'span', 'pt-name', p.patientName || p.admissionId);
+      el(item, 'span', 'badge ' + (p.discharged ? 'off' : seen ? 'ok' : 'due'),
+        p.discharged ? 'Discharged' : seen ? 'Seen today' : 'Due');
+      el(item, 'span', 'pt-meta', [p.ward && 'Ward ' + p.ward, p.room && 'Room ' + p.room,
+        day !== null && 'Day ' + (day + 1), pod !== null && 'POD ' + pod].filter(Boolean).join(' · ') || p.admissionId);
+      if (p.workingDiagnosis) el(item, 'span', 'pt-dx', p.workingDiagnosis);
+      if (p.lastAt) el(item, 'span', 'pt-meta', 'Last: ' + (p.lastType || 'Review') + ' · ' + when(p.lastAt));
+      item.onclick = () => load(p.admissionId);
+    }
+  }
+
+  function loadRoster() {
+    google.script.run
+      .withFailureHandler(error => { $('roster').replaceChildren(); el($('roster'), 'p', 'muted', 'Could not load the list: ' + error.message); })
+      .withSuccessHandler(list => { roster = list || []; renderRoster(); })
+      .listAdmissions();
+  }
+
+  function renderHistory() {
+    $('historyCard').hidden = !history.length;
+    $('carryBox').hidden = !history.length;
+    const box = $('history');
+    box.replaceChildren();
+    for (const item of history) {
+      const block = el(box, 'details');
+      el(block, 'summary', '', when(item.reviewAt) + ' · ' + (item.reviewType || 'Review'));
+      el(block, 'pre', '', item.note);
+    }
+  }
+
+  function makeId() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(5));
+    return 'ADM-' + cairoNow().slice(0, 10).replace(/-/g, '') + '-' + [...bytes].map(b => alphabet[b % 32]).join('');
+  }
+
+  function canClear() {
+    return saved || !C.notes.some(filled) || confirm('Discard the current unsaved review?');
+  }
+
+  function newReview() {
+    for (const key of C.review) setVal(key, '');
+    setVal('reviewAt', cairoNow());
+    setVal('reviewType', history.length ? 'Daily round' : 'Admission assessment');
+    form.querySelectorAll('.carried').forEach(node => node.classList.remove('carried'));
+    requestId = crypto.randomUUID();
+    pendingPayload = null;
+    warnedSaved = false;
+    setSaved(false);
+    update();
+  }
+
+  function newAdmission() {
+    form.reset();
+    current = null;
+    history = [];
+    setVal('admissionId', makeId());
+    setVal('surgeon', C.surgeon);
+    $('admissionCard').open = true;
+    renderHistory();
+    renderRoster();
+    newReview();
+  }
+
+  function applyAdmission(admission) {
+    for (const [key, value] of Object.entries(admission)) setVal(key, value);
+  }
+
+  function load(id) {
+    if (!id || !canClear()) return;
+    busy(true);
+    toast('Loading admission…');
+    google.script.run.withFailureHandler(fail).withSuccessHandler(result => {
+      busy(false);
+      if (!result) {
+        toast('Admission ID not found. Use New patient to start a record.', 'error');
+        return;
+      }
+      form.reset();
+      applyAdmission(result.admission);
+      if (!filled('surgeon')) setVal('surgeon', C.surgeon);
+      current = result.admission.admissionId;
+      history = result.history || [];
+      $('admissionCard').open = false;
+        renderHistory();
+      renderRoster();
+      newReview();
+      toast('Loaded ' + (result.admission.patientName || current) + (history.length ? ' · ' + history.length + ' previous review(s)' : '') + '.', 'success');
+      $('review-section').scrollIntoView({block: 'start', behavior: 'smooth'});
+    }).loadAdmission(id);
+  }
+
+  function carryForward() {
+    const last = history[0];
+    if (!last) return;
+    let count = 0;
+    for (const key of C.carry) {
+      const area = form.elements[key];
+      if (last[key] && !area.value.trim()) {
+        area.value = last[key];
+        area.classList.add('carried');
+        grow(area);
+        count++;
+      }
+    }
+    update();
+    toast(count
+      ? 'Carried forward ' + count + ' field(s) from ' + when(last.reviewAt) + '. Re-examine and edit the amber fields.'
+      : 'Nothing carried forward: those fields already have entries.', count ? 'warn' : '');
+  }
+
+  function submit() {
+    if (saved) {
+      toast('This review is already saved. Use New review for another entry.', 'warn');
+      return;
+    }
+    const invalid = form.querySelector('input:invalid, textarea:invalid, select:invalid');
+    if (invalid) {
+      const section = invalid.closest('details');
+      if (section) section.open = true;
+      invalid.reportValidity();
+      return;
+    }
+    if (!C.notes.some(filled)) {
+      toast('Enter at least one clinical entry.', 'error');
+      form.elements[C.notes[0]].focus();
+      return;
+    }
+    const stale = [...form.querySelectorAll('.carried')].filter(node => node.value.trim());
+    if (stale.length && !confirm(stale.length + ' carried-forward field(s) were not edited. Are they accurate for today?')) {
+      stale[0].focus();
+      return;
+    }
+    const values = read();
+    if (pendingPayload && JSON.stringify(values) !== JSON.stringify(pendingPayload)) {
+      if (!confirm('The previous save could not be confirmed. Submit the edited entries as a new review?')) return;
+      requestId = crypto.randomUUID();
+    }
+    pendingPayload = values;
+    saveDraft();
+    busy(true);
+    toast('Saving review…');
+    google.script.run.withFailureHandler(fail).withSuccessHandler(result => {
+      busy(false);
+      pendingPayload = null;
+      setSaved(true);
+      if (result.admission) applyAdmission(result.admission);
+      if (result.history) history = result.history;
+      current = values.admissionId;
+      form.querySelectorAll('.carried').forEach(node => node.classList.remove('carried'));
+      preview.textContent = result.note;
+      renderHistory();
+      clearDraft();
+      loadRoster();
+      toast((result.duplicate ? 'Already saved earlier for ' : 'Saved to ProgressNotes · ') +
+        (values.patientName || values.admissionId) +
+        (values.reviewType === 'Discharge assessment' ? ' · discharged and removed from the ward list' : ''), 'success');
+    }).saveReview({...values, reviewId: requestId});
+  }
+
+  function saveDraft() {
+    if (fields.disabled) return;
+    try {
+      if (saved || !C.notes.some(filled)) {
+        sessionStorage.removeItem(DRAFT);
+        return;
+      }
+      sessionStorage.setItem(DRAFT, JSON.stringify({values: read(), requestId, current, pending: !!pendingPayload}));
+    } catch (error) { /* storage unavailable */ }
+  }
+
+  function clearDraft() {
+    try { sessionStorage.removeItem(DRAFT); } catch (error) { /* storage unavailable */ }
+  }
+
+  function restoreDraft() {
+    let draft;
+    try { draft = JSON.parse(sessionStorage.getItem(DRAFT) || 'null'); } catch (error) { return; }
+    if (!draft || !draft.values) return;
+    for (const [key, value] of Object.entries(draft.values)) setVal(key, value);
+    requestId = draft.requestId || requestId;
+    current = draft.current || null;
+    if (draft.pending) pendingPayload = draft.values;
+    $('admissionCard').open = !current;
+    update();
+    toast('Unsaved draft restored.', 'warn');
+    if (current) {
+      google.script.run.withSuccessHandler(result => {
+        if (!result) return;
+        history = result.history || [];
+        renderHistory();
+        renderRoster();
+      }).loadAdmission(current);
+    }
+  }
+
+  async function copyNote() {
+    try {
+      await navigator.clipboard.writeText(preview.textContent);
+      toast('Note copied.', 'success');
+    } catch (error) {
+      const range = document.createRange();
+      range.selectNodeContents(preview);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      toast('Note selected. Use your device’s Copy command.');
+    }
+  }
+
+  async function shareNote() {
+    const text = preview.textContent;
+    if (navigator.share) {
+      try {
+        await navigator.share({text});
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  }
+
+  form.addEventListener('input', event => {
+    const target = event.target;
+    target.classList.remove('carried');
+    if (target.tagName === 'TEXTAREA') grow(target);
+    if (saved && !warnedSaved && C.review.includes(target.name)) {
+      warnedSaved = true;
+      toast('This review is already saved. Use New review to record changes.', 'warn');
+    }
+    update();
+  });
+  form.addEventListener('change', event => {
+    // Open Operation when a peri-operative review is chosen and nothing is recorded yet.
+    if (event.target.name === 'reviewType' && /operative/.test(event.target.value) && !filled('procedure')) {
+      $('operationCard').open = true;
+      $('operationCard').scrollIntoView({block: 'start', behavior: 'smooth'});
+    }
+    update();
+  });
+  form.addEventListener('submit', event => { event.preventDefault(); submit(); });
+  form.addEventListener('click', event => {
+    const chip = event.target.closest('.chip');
+    if (!chip) return;
+    const area = form.elements[chip.dataset.for];
+    const text = chip.dataset.text;
+    const value = area.value.replace(/\s+$/, '');
+    if (value.toLowerCase().includes(text.toLowerCase())) {
+      toast('“' + text + '” is already in ' + chip.dataset.for.replace(/([A-Z])/g, ' $1').toLowerCase() + '.');
+      return;
+    }
+    area.value = value ? value + (/[.;:]$/.test(value) ? ' ' : '; ') + text : text;
+    area.dispatchEvent(new Event('input', {bubbles: true}));
+    area.focus();
+  });
+  for (const card of [$('admissionCard'), $('operationCard')]) {
+    card.addEventListener('toggle', () => card.querySelectorAll('textarea').forEach(grow));
+  }
+  $('fresh').onclick = () => { if (canClear()) newReview(); };
+  $('newPt').onclick = () => { if (!fields.disabled && canClear()) newAdmission(); };
+  $('loadId').onclick = () => load(form.elements.admissionId.value.trim());
+  $('carry').onclick = carryForward;
+  $('copy').onclick = copyNote;
+  $('share').onclick = shareNote;
+  $('print').onclick = () => window.print();
+  $('refresh').onclick = loadRoster;
+  $('search').addEventListener('input', renderRoster);
+  $('search').addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    const first = $('roster').querySelector('.pt');
+    if (first) first.click();
+  });
+  $('showDischarged').addEventListener('change', renderRoster);
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      submit();
+    } else if (event.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+      event.preventDefault();
+      $('search').focus();
+    }
+  });
+  window.addEventListener('beforeunload', event => {
+    if (!saved && C.notes.some(filled)) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
+  const tick = () => { $('clock').textContent = when(cairoNow()) + ' · Cairo'; };
+  tick();
+  setInterval(() => { tick(); renderRoster(); }, 60000);
+  newAdmission();
+  restoreDraft();
+  loadRoster();
+}
