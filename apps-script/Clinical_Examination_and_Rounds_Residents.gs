@@ -382,7 +382,7 @@ function fields_(fields) {
     const id = 'f-' + key;
     const req = required ? ' required' : '';
     const star = required ? ' <b class="req">*</b>' : '';
-    const hint = help ? ' placeholder="' + esc_(help) + '"' : '';
+    const hint = ' placeholder="' + (help ? esc_(help) : ' ') + '"';
     const wide = type === 'textarea' || (Array.isArray(type) && type.length > 3);
     let head, input;
     if (Array.isArray(type)) {
@@ -419,7 +419,7 @@ function doGet() {
   --green:#11703f;--green-soft:#e3f6ea;--red:#a1262d;--red-soft:#fdecec;--r:14px}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+body{margin:0;background:radial-gradient(1200px 500px at 85% -10%,#dfe9ff 0%,transparent 60%),var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   -webkit-font-smoothing:antialiased}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:9px clamp(12px,2.5vw,28px);background:linear-gradient(110deg,#132b52,#1f448a 60%,#1d6f80);color:#fff;
@@ -456,6 +456,7 @@ input:not([type=radio]):not([type=checkbox]),textarea{width:100%;min-width:0;bac
   border-radius:9px;padding:9px 11px;font-size:16px;min-height:42px;transition:border-color .15s,background .15s}
 input:not([type=radio]):not([type=checkbox]):focus,textarea:focus{background:#fff;border-color:#7da0ea}
 textarea{resize:vertical;line-height:1.45;overflow:hidden}
+input[type=text]:not(:placeholder-shown),textarea:not(:placeholder-shown){border-inline-start:4px solid #22b39a}
 textarea.carried{background:var(--amber-soft);border-color:#ecbd6f}
 ::placeholder{color:#97a6b8}
 :focus-visible{outline:3px solid #356ce2;outline-offset:2px}
@@ -463,8 +464,8 @@ button{cursor:pointer;min-height:40px;padding:7px 13px;font-weight:650;font-size
   border-radius:9px;background:#f5f8ff;color:#254681;transition:background .15s}
 button:hover:not(:disabled){background:#e6eeff}
 button:disabled{cursor:default;opacity:.55}
-.primary{background:var(--blue);color:#fff;border-color:var(--blue)}
-.primary:hover:not(:disabled){background:#1948b8}
+.primary{background:linear-gradient(135deg,#2563eb,#6d4be0);color:#fff;border-color:transparent;box-shadow:0 4px 14px #3b4fd833}
+.primary:hover:not(:disabled){background:linear-gradient(135deg,#1d4fd0,#5a38c9)}
 .top .ghost{background:#ffffff1f;color:#fff;border-color:#ffffff55}
 .top .ghost:hover{background:#ffffff33}
 .icon{min-height:32px;padding:2px 9px;font-size:1rem}
@@ -512,6 +513,12 @@ details.adm:not([open])>summary{border-bottom:0}
 .pt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 8px;width:100%;text-align:start;padding:8px 10px;
   border:1px solid var(--line);border-radius:11px;background:#fbfcff;font-weight:400;min-height:0}
 .pt:hover:not(:disabled){border-color:#b5c9ef;background:var(--blue-soft)}
+.pt{border-inline-start:4px solid #cfd9e6}
+.pt.st-due{border-inline-start-color:#f59e0b}
+.pt.st-postop{border-inline-start-color:#7c3aed;background:#faf7ff}
+.pt.st-seen{border-inline-start-color:#16a34a;background:#f6fcf8}
+.pt.st-off{opacity:.7}
+.badge.postop{background:#efe7ff;color:#6a32d6}
 .pt.active{border-color:var(--blue);background:#f2f6ff;box-shadow:0 0 0 2px #245bd51f}
 .pt-name{font-weight:700;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt-meta,.pt-dx{grid-column:1/-1;font-size:.76rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -573,6 +580,23 @@ body.idle .welcome{display:block}
 .help .card{max-width:540px;width:100%}
 .help ol{margin:0;padding-inline-start:20px;display:grid;gap:8px}
 .top-actions{display:flex;gap:8px}
+.round{padding:11px 12px;border-radius:12px;background:linear-gradient(135deg,#eef4ff,#f4efff);border:1px solid #dfe4fb}
+.round.done{background:linear-gradient(135deg,#e5f8ee,#e9fbf5);border-color:#bfe8d1}
+.round-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.84rem;color:#2b3f63}
+.round-top span{font-weight:800;font-size:1rem;color:#4338ca}
+.round.done .round-top span,.round.done .round-top b{color:var(--green)}
+.round-bar{height:8px;margin-top:7px;border-radius:9px;background:#dfe5f5;overflow:hidden}
+.round-bar i{display:block;height:100%;width:0;border-radius:9px;background:linear-gradient(90deg,#f59e0b,#22c55e);transition:width .4s}
+.round small{display:block;margin-top:5px;font-size:.74rem;color:var(--muted)}
+.step{transition:all .2s}
+.step.part{background:#fff3d6;border-color:#e0a100;color:#9a6700}
+.step.done{background:var(--green);border-color:var(--green);color:#fff}
+.checks{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px}
+.checks .qlabel{font-size:.78rem;font-weight:750;color:#3b4d66;margin-inline-end:2px}
+.checks button{min-height:28px;padding:2px 10px;border-radius:99px;font-size:.76rem}
+.checks .ok{background:var(--green-soft);border-color:#b7e3c8;color:var(--green)}
+.checks .miss{background:#fff;border:1px dashed #e0a100;color:#9a6700}
+.checks .alert{background:var(--red-soft);border-color:#efb7ba;color:var(--red)}
 @media(max-width:1180px){
   .app{grid-template-columns:1fr}
   .roster-card{position:static;max-height:none}
@@ -614,6 +638,8 @@ body.idle .welcome{display:block}
   <div class="card-head"><h2 id="roster-title">Ward list</h2><span id="rosterCount" class="count"></span>
     <button type="button" id="refresh" class="icon" title="Refresh list" aria-label="Refresh list">↻</button></div>
   <div class="card-body">
+    <div class="round" id="roundBox"><div class="round-top"><b id="roundText">Today's round</b><span id="roundPct">0%</span></div>
+      <div class="round-bar"><i id="roundBar"></i></div><small id="roundSub"></small></div>
     <p class="howto">Tap a patient to open the record. <b>Due</b> (amber) = not seen today; <b>Seen today</b> (green) = reviewed. Search by name, ward, room or diagnosis. Discharged patients are hidden; tick <b>Show discharged</b> to find them.</p>
     <input id="search" type="search" placeholder="Search name, ID, ward, diagnosis ( / )" aria-label="Search patients">
     <label class="toggle"><input type="checkbox" id="showDischarged"> Show discharged</label>
@@ -637,16 +663,16 @@ body.idle .welcome{display:block}
   <div class="stack">
     <div id="banner" class="banner" aria-live="polite"></div>
     <details class="card adm" id="admissionCard" open>
-      <summary class="card-head"><span class="step">1</span><h2>Patient details</h2><span class="hint">tap to show or hide</span></summary>
+      <summary class="card-head"><span class="step" id="step1">1</span><h2>Patient details</h2><span class="hint">tap to show or hide</span></summary>
       <div class="card-body"><p class="howto"><b>New admission:</b> fill name, age, sex, ward, room, admission date, presenting complaint and working diagnosis. <b>Existing patient:</b> details are already filled; change only what changed (e.g. new room or updated diagnosis). A blank field keeps its saved value.</p><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
         <div class="actions"><button type="button" id="loadId">Find by admission ID</button></div></div>
     </details>
     <details class="card adm op" id="operationCard" open>
-      <summary class="card-head"><span class="step">2</span><h2>Operation</h2><span class="hint" id="opHint">skip if not operated</span></summary>
+      <summary class="card-head"><span class="step" id="step2">2</span><h2>Operation</h2><span class="hint" id="opHint">skip if not operated</span></summary>
       <div class="card-body"><p class="howto">Fill <b>once, after surgery</b>: date, procedure, findings, intraoperative events and postoperative instructions. It then appears in every later note with the <b>POD</b> calculated automatically. Leave empty if the patient was not operated.</p><div class="grid">${fields_(OPERATION)}</div></div>
     </details>
     <section class="card review" id="review-section" aria-labelledby="review-title">
-      <div class="card-head"><span class="step">3</span><h2 id="review-title">Today's review</h2>
+      <div class="card-head"><span class="step" id="step3">3</span><h2 id="review-title">Today's review</h2>
         <span class="progress"><span id="progressText"></span><span class="bar"><i id="progressBar"></i></span></span></div>
       <div class="card-body">
         <p class="howto">1) Check the date and time. 2) Choose the review type. 3) Write today's findings; tap the <b>+</b> phrases to insert text. <b>Carry forward</b> copies the last exam in amber: re-examine and edit it before saving. On the day of discharge choose <b>Discharge assessment</b>; it removes the patient from the ward list.</p>
@@ -661,7 +687,7 @@ body.idle .welcome{display:block}
     </section>
   </div>
   <section class="card note" id="note-section" aria-labelledby="note-title">
-    <div class="card-head"><span class="step">4</span><h2 id="note-title">Note and save</h2></div>
+    <div class="card-head"><span class="step" id="step4">4</span><h2 id="note-title">Note and save</h2></div>
     <div class="card-body">
       <p class="howto">The note builds itself as you type. Read it, then press <b>Save review</b> (Ctrl S). After saving: <b>Copy</b>, <b>Share</b> or <b>Print</b>, then <b>Next due patient</b>. A saved note cannot be edited; use <b>Another review</b> to add a correction.</p>
       <div class="after" id="afterSave" hidden>✓ Review saved
@@ -674,6 +700,7 @@ body.idle .welcome{display:block}
         <button type="button" id="print">Print</button>
         <button type="button" id="fresh">Another review</button>
       </div>
+      <div class="checks" id="checks" aria-label="Note completeness"></div>
       <pre id="preview" tabindex="0" aria-label="Generated note"></pre></div>
   </section>
 </div></fieldset>
@@ -827,6 +854,8 @@ function client_(C) {
     $('progressBar').style.width = (n / C.notes.length * 100) + '%';
     $('mProgress').textContent = n + '/' + C.notes.length + ' sections';
     renderBanner(d);
+    renderChecks(d);
+    renderSteps(d, n);
     $('opHint').textContent = d.operationDate || d.procedure
       ? [dmy(d.operationDate), d.procedure].filter(Boolean).join(' · ').slice(0, 70) : 'skip if not operated';
     clearTimeout(draftTimer);
@@ -838,11 +867,12 @@ function client_(C) {
     const query = $('search').value.trim().toLowerCase();
     const showAll = $('showDischarged').checked;
     const today = cairoNow().slice(0, 10);
-    const items = roster.filter(p => (showAll || !p.discharged) && (!query ||
+    const items = prioritized().filter(p => (showAll || !p.discharged) && (!query ||
       [p.patientName, p.admissionId, p.ward, p.room, p.workingDiagnosis, p.specialty].join(' ').toLowerCase().includes(query)));
     const active = roster.filter(p => !p.discharged);
     const due = active.filter(p => (p.lastAt || '').slice(0, 10) !== today).length;
     $('rosterCount').textContent = active.length + ' active · ' + due + ' due';
+    renderRound(active.length, active.length - due);
     list.replaceChildren();
     if (!items.length) {
       el(list, 'p', 'muted', roster.length ? 'No matching patients.' : 'No admissions yet. Use New admission.');
@@ -852,11 +882,13 @@ function client_(C) {
       const seen = (p.lastAt || '').slice(0, 10) === today;
       const day = dayDiff(p.admissionDate, today);
       const pod = dayDiff(p.operationDate, today);
-      const item = el(list, 'button', 'pt' + (p.admissionId === current ? ' active' : ''));
+      const postop = !p.discharged && !seen && pod !== null && pod <= 2;
+      const status = p.discharged ? 'off' : seen ? 'seen' : postop ? 'postop' : 'due';
+      const item = el(list, 'button', 'pt st-' + status + (p.admissionId === current ? ' active' : ''));
       item.type = 'button';
       el(item, 'span', 'pt-name', p.patientName || p.admissionId);
-      el(item, 'span', 'badge ' + (p.discharged ? 'off' : seen ? 'ok' : 'due'),
-        p.discharged ? 'Discharged' : seen ? 'Seen today' : 'Due');
+      el(item, 'span', 'badge ' + ({off: 'off', seen: 'ok', postop: 'postop', due: 'due'})[status],
+        ({off: 'Discharged', seen: 'Seen today ✓', postop: 'POD ' + pod + ' · first', due: 'Due'})[status]);
       el(item, 'span', 'pt-meta', [p.ward && 'Ward ' + p.ward, p.room && 'Room ' + p.room,
         day !== null && 'Day ' + (day + 1), pod !== null && 'POD ' + pod].filter(Boolean).join(' · ') || p.admissionId);
       if (p.workingDiagnosis) el(item, 'span', 'pt-dx', p.workingDiagnosis);
@@ -898,8 +930,67 @@ function client_(C) {
   const showForm = on => document.body.classList.toggle('idle', !on);
   const isSeenToday = p => (p.lastAt || '').slice(0, 10) === cairoNow().slice(0, 10);
 
+  // Order: early post-op (POD 0-2) due, other due, seen today, discharged.
+  function rank(p) {
+    if (p.discharged) return 3;
+    if (isSeenToday(p)) return 2;
+    const pod = dayDiff(p.operationDate, cairoNow());
+    return pod !== null && pod <= 2 ? 0 : 1;
+  }
+  function prioritized() {
+    return roster.map((p, i) => [rank(p), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+  }
   function nextDuePatient() {
-    return roster.find(p => !p.discharged && p.admissionId !== current && !isSeenToday(p));
+    return prioritized().find(p => !p.discharged && p.admissionId !== current && !isSeenToday(p));
+  }
+
+  let lastDue = null;
+  function renderRound(total, seen) {
+    const pct = total ? Math.round(seen / total * 100) : 0;
+    const done = total > 0 && seen === total;
+    $('roundBox').classList.toggle('done', done);
+    $('roundText').textContent = done ? 'Round complete ✓' : "Today's round: " + seen + ' of ' + total + ' seen';
+    $('roundPct').textContent = pct + '%';
+    $('roundBar').style.width = pct + '%';
+    $('roundSub').textContent = done ? 'Every patient on the ward has today’s review. Well done.'
+      : (total - seen) + ' patient' + (total - seen === 1 ? '' : 's') + ' still due. Post-op patients are listed first.';
+    if (lastDue !== null && lastDue > 0 && done) toast('🎉 Round complete: all ' + total + ' patients seen today', 'success');
+    lastDue = total - seen;
+  }
+
+  const CHECKS = [['intervalHistory', 'Follow-up'], ['generalExam', 'General exam'], ['focusedExam', 'Focused exam'],
+    ['investigations', 'Investigations'], ['assessment', 'Assessment'], ['plan', 'Plan']];
+  function renderChecks(d) {
+    const box = $('checks');
+    box.replaceChildren();
+    const items = CHECKS.map(([key, label]) => [key, label, !!d[key], false]);
+    if (/Postoperative/.test(d.reviewType || '') && !d.procedure) items.unshift(['procedure', 'Operation details', false, true]);
+    const ok = items.filter(x => x[2]).length;
+    el(box, 'span', 'qlabel', 'Note check ' + ok + '/' + items.length + ':');
+    for (const [key, label, done, alert] of items) {
+      const chip = el(box, 'button', done ? 'ok' : alert ? 'alert' : 'miss', (done ? '✓ ' : '○ ') + label);
+      chip.type = 'button';
+      chip.title = done ? 'Completed' : 'Tap to fill ' + label.toLowerCase();
+      chip.onclick = () => {
+        const field = form.elements[key];
+        const section = field.closest('details');
+        if (section) section.open = true;
+        field.scrollIntoView({block: 'center', behavior: 'smooth'});
+        field.focus({preventScroll: true});
+      };
+    }
+  }
+
+  function renderSteps(d, n) {
+    const set = (id, state, label) => {
+      const node = $(id);
+      node.className = 'step' + (state ? ' ' + state : '');
+      node.textContent = state === 'done' ? '✓' : label;
+    };
+    set('step1', d.patientName && d.admissionId ? 'done' : '', '1');
+    set('step2', d.operationDate || d.procedure ? 'done' : '', '2');
+    set('step3', n >= 4 ? 'done' : n ? 'part' : '', '3');
+    set('step4', saved ? 'done' : '', '4');
   }
 
   function openNextDue() {
@@ -1054,6 +1145,7 @@ function client_(C) {
       form.querySelectorAll('.carried').forEach(node => node.classList.remove('carried'));
       preview.textContent = result.note;
       $('afterSave').hidden = false;
+      renderSteps(read(), C.notes.filter(filled).length);
       $('note-section').scrollIntoView({block: 'start', behavior: 'smooth'});
       renderHistory();
       clearDraft();
