@@ -504,7 +504,8 @@ details.adm:not([open])>summary{border-bottom:0}
 .carry button{background:#fff;border-color:#ecc57e;color:#7a4700}
 .carry small{color:var(--amber);font-size:.78rem}
 .roster-card{position:sticky;top:68px;max-height:calc(100vh - 84px);display:flex;flex-direction:column}
-.roster-card .card-body{display:grid;gap:8px;grid-template-rows:auto auto minmax(0,1fr);min-height:0;overflow:hidden}
+.roster-card .card-body{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+.roster{flex:1 1 auto}
 .count{font-size:.76rem;font-weight:650;opacity:.75}
 .toggle{display:flex;align-items:center;gap:7px;font-size:.8rem;color:var(--muted);cursor:pointer}
 .roster{display:grid;gap:6px;align-content:start;overflow:auto;padding:2px;min-height:0}
@@ -541,6 +542,11 @@ body.busy .save-btn .lbl::after{content:"…"}
   border-top:1px solid var(--line)}
 .mobilebar .primary{flex:1}
 #mProgress{font-size:.8rem;font-weight:650;color:var(--teal)}
+.howto{position:relative;display:block;margin:0 0 12px;padding:9px 12px 9px 32px;border-radius:10px;background:#f2f7fe;
+  border:1px solid #d9e6f7;color:#33506f;font-size:.83rem;line-height:1.5}
+.howto::before{content:"ⓘ";position:absolute;left:12px;top:9px;font-weight:800;color:var(--blue)}
+.roster-card .howto{margin:0}
+body.notips .howto{display:none}
 body.idle .main,body.idle .mobilebar{display:none !important}
 .welcome{display:none}
 body.idle .welcome{display:block}
@@ -599,7 +605,8 @@ body.idle .welcome{display:block}
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true">+</span>
     <div><h1>${TITLE}</h1><span id="clock"></span></div></div>
-  <div class="top-actions"><button type="button" id="helpBtn" class="ghost" aria-label="How to use">?</button>
+  <div class="top-actions"><button type="button" id="tipsBtn" class="ghost" aria-pressed="true">Tips: on</button>
+  <button type="button" id="helpBtn" class="ghost" aria-label="How to use">?</button>
   <button type="button" id="newPt" class="ghost">+ <span class="lbl">New admission</span></button></div>
 </header>
 <div class="wrap"><div class="app">
@@ -607,6 +614,7 @@ body.idle .welcome{display:block}
   <div class="card-head"><h2 id="roster-title">Ward list</h2><span id="rosterCount" class="count"></span>
     <button type="button" id="refresh" class="icon" title="Refresh list" aria-label="Refresh list">↻</button></div>
   <div class="card-body">
+    <p class="howto">Tap a patient to open the record. <b>Due</b> (amber) = not seen today; <b>Seen today</b> (green) = reviewed. Search by name, ward, room or diagnosis. Discharged patients are hidden; tick <b>Show discharged</b> to find them.</p>
     <input id="search" type="search" placeholder="Search name, ID, ward, diagnosis ( / )" aria-label="Search patients">
     <label class="toggle"><input type="checkbox" id="showDischarged"> Show discharged</label>
     <div id="roster" class="roster"><p class="muted">Loading patients…</p></div>
@@ -630,17 +638,18 @@ body.idle .welcome{display:block}
     <div id="banner" class="banner" aria-live="polite"></div>
     <details class="card adm" id="admissionCard" open>
       <summary class="card-head"><span class="step">1</span><h2>Patient details</h2><span class="hint">tap to show or hide</span></summary>
-      <div class="card-body"><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
+      <div class="card-body"><p class="howto"><b>New admission:</b> fill name, age, sex, ward, room, admission date, presenting complaint and working diagnosis. <b>Existing patient:</b> details are already filled; change only what changed (e.g. new room or updated diagnosis). A blank field keeps its saved value.</p><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
         <div class="actions"><button type="button" id="loadId">Find by admission ID</button></div></div>
     </details>
     <details class="card adm op" id="operationCard" open>
       <summary class="card-head"><span class="step">2</span><h2>Operation</h2><span class="hint" id="opHint">skip if not operated</span></summary>
-      <div class="card-body"><div class="grid">${fields_(OPERATION)}</div></div>
+      <div class="card-body"><p class="howto">Fill <b>once, after surgery</b>: date, procedure, findings, intraoperative events and postoperative instructions. It then appears in every later note with the <b>POD</b> calculated automatically. Leave empty if the patient was not operated.</p><div class="grid">${fields_(OPERATION)}</div></div>
     </details>
     <section class="card review" id="review-section" aria-labelledby="review-title">
       <div class="card-head"><span class="step">3</span><h2 id="review-title">Today's review</h2>
         <span class="progress"><span id="progressText"></span><span class="bar"><i id="progressBar"></i></span></span></div>
       <div class="card-body">
+        <p class="howto">1) Check the date and time. 2) Choose the review type. 3) Write today's findings; tap the <b>+</b> phrases to insert text. <b>Carry forward</b> copies the last exam in amber: re-examine and edit it before saving. On the day of discharge choose <b>Discharge assessment</b>; it removes the patient from the ward list.</p>
         <div class="carry" id="carryBox" hidden><button type="button" id="carry">↺ Carry forward last exam and plan</button>
           <small>Fills empty fields only. Amber fields must be checked before saving.</small></div>
         <div class="grid">${fields_(REVIEW)}</div>
@@ -648,12 +657,13 @@ body.idle .welcome{display:block}
     </section>
     <section class="card hist" id="historyCard" hidden aria-labelledby="hist-title">
       <div class="card-head"><h2 id="hist-title">Previous reviews</h2></div>
-      <div class="card-body" id="history"></div>
+      <div class="card-body"><p class="howto">Tap a date to read an earlier note. Compare with today before writing the assessment.</p><div id="history"></div></div>
     </section>
   </div>
   <section class="card note" id="note-section" aria-labelledby="note-title">
     <div class="card-head"><span class="step">4</span><h2 id="note-title">Note and save</h2></div>
     <div class="card-body">
+      <p class="howto">The note builds itself as you type. Read it, then press <b>Save review</b> (Ctrl S). After saving: <b>Copy</b>, <b>Share</b> or <b>Print</b>, then <b>Next due patient</b>. A saved note cannot be edited; use <b>Another review</b> to add a correction.</p>
       <div class="after" id="afterSave" hidden>✓ Review saved
         <div class="actions"><button type="button" class="primary" id="nextDue">Next due patient →</button>
           <button type="button" id="againSame">Another review, same patient</button></div></div>
@@ -1161,6 +1171,16 @@ function client_(C) {
   $('nextDue').onclick = openNextDue;
   $('startNew').onclick = () => newAdmission(true);
   $('againSame').onclick = () => { newReview(); $('review-section').scrollIntoView({block: 'start', behavior: 'smooth'}); };
+  const setTips = on => {
+    document.body.classList.toggle('notips', !on);
+    $('tipsBtn').textContent = 'Tips: ' + (on ? 'on' : 'off');
+    $('tipsBtn').setAttribute('aria-pressed', String(on));
+    try { localStorage.setItem('rounds-tips', on ? '1' : '0'); } catch (error) { /* storage unavailable */ }
+  };
+  let tipsOn = true;
+  try { tipsOn = localStorage.getItem('rounds-tips') !== '0'; } catch (error) { /* storage unavailable */ }
+  setTips(tipsOn);
+  $('tipsBtn').onclick = () => setTips(document.body.classList.contains('notips'));
   $('helpBtn').onclick = () => { $('helpBox').hidden = false; };
   $('helpClose').onclick = () => { $('helpBox').hidden = true; };
   $('helpBox').addEventListener('click', event => { if (event.target === $('helpBox')) $('helpBox').hidden = true; });
