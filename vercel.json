@@ -3,7 +3,7 @@
   "redirects": [
     {
       "source": "/:path*",
-      "destination": "https://script.google.com/macros/s/AKfycby4pgtG1qlevwB9vHnoOWVGh_WCnmzpoFqWNAeywE8Q9NLpbAqJbCukXxyeq9xhM8I/exec",
+      "destination": "https://script.google.com/macros/s/AKfycbyp7dYEN5ZLpRLSys4vBDZsuMlmFFHe8wbT9hGjRcxzDT6P868Gt8hD45xrmPSrw0uz/exec",
       "permanent": false
     }
   ],
