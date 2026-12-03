@@ -2,7 +2,7 @@ const TITLE = 'Clinical Examination and Rounds';
 const ZONE = 'Africa/Cairo';
 const ADMISSION = [
   ['admissionId', 'Admission ID', 'text', true],
-  ['patientName', 'Patient name', 'text'],
+  ['patientName', 'Patient name', 'text', true],
   ['age', 'Age', 'text', false, 'e.g. 34 years or 6 months'],
   ['sex', 'Sex', ['Male', 'Female']],
   ['specialty', 'Specialty', 'text'],
@@ -418,6 +418,7 @@ function doGet() {
   --teal:#087f77;--teal-soft:#e2f5f1;--purple:#5b3fa6;--purple-soft:#f1ebff;--amber:#9a5800;--amber-soft:#fff4df;
   --green:#11703f;--green-soft:#e3f6ea;--red:#a1262d;--red-soft:#fdecec;--r:14px}
 *{box-sizing:border-box}
+[hidden]{display:none !important}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   -webkit-font-smoothing:antialiased}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:12px;
@@ -540,6 +541,32 @@ body.busy .save-btn .lbl::after{content:"…"}
   border-top:1px solid var(--line)}
 .mobilebar .primary{flex:1}
 #mProgress{font-size:.8rem;font-weight:650;color:var(--teal)}
+body.idle .main,body.idle .mobilebar{display:none !important}
+.welcome{display:none}
+body.idle .welcome{display:block}
+.welcome .card-body{padding:clamp(18px,3vw,30px)}
+.welcome h2{font-size:1.35rem;margin-bottom:6px}
+.welcome .lead{margin:0 0 16px;color:var(--muted)}
+.steps{margin:0 0 18px;padding:0;list-style:none;display:grid;gap:12px;counter-reset:s}
+.steps li{counter-increment:s;display:flex;gap:12px;align-items:flex-start}
+.steps li::before{content:counter(s);flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;
+  background:var(--blue);color:#fff;font-weight:700;font-size:.9rem}
+.welcome .actions .primary{flex:0 1 auto}
+.welcome .rule{display:block;margin-top:16px;padding:10px 12px;border-radius:10px;background:var(--amber-soft);color:var(--amber);font-size:.84rem}
+.step{display:inline-grid;place-items:center;flex:0 0 24px;height:24px;border-radius:50%;border:1.5px solid currentColor;
+  font-size:.78rem;font-weight:800}
+.dup{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:12px;padding:10px 12px;border-radius:10px;
+  background:var(--red-soft);color:var(--red);font-weight:650;font-size:.86rem}
+.dup button{min-height:34px;background:#fff;border-color:#e7b3b6;color:var(--red)}
+.note{scroll-margin-top:70px}
+.after{margin:0 0 12px;padding:12px 14px;border-radius:11px;background:var(--green-soft);color:var(--green);font-weight:700}
+.after .actions{margin-top:8px}
+.after .actions .primary{background:var(--green);border-color:var(--green);flex:1 1 auto}
+.banner .close{margin-inline-start:auto;min-height:30px;padding:2px 11px;font-size:.8rem}
+.help{position:fixed;inset:0;z-index:20;background:#0d1b3066;display:grid;place-items:center;padding:16px}
+.help .card{max-width:540px;width:100%}
+.help ol{margin:0;padding-inline-start:20px;display:grid;gap:8px}
+.top-actions{display:flex;gap:8px}
 @media(max-width:1180px){
   .app{grid-template-columns:1fr}
   .roster-card{position:static;max-height:none}
@@ -572,7 +599,8 @@ body.busy .save-btn .lbl::after{content:"…"}
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true">+</span>
     <div><h1>${TITLE}</h1><span id="clock"></span></div></div>
-  <button type="button" id="newPt" class="ghost">+ <span class="lbl">New patient</span></button>
+  <div class="top-actions"><button type="button" id="helpBtn" class="ghost" aria-label="How to use">?</button>
+  <button type="button" id="newPt" class="ghost">+ <span class="lbl">New admission</span></button></div>
 </header>
 <div class="wrap"><div class="app">
 <aside class="card roster-card" aria-labelledby="roster-title">
@@ -585,20 +613,32 @@ body.busy .save-btn .lbl::after{content:"…"}
   </div>
 </aside>
 <form id="form" autocomplete="off" novalidate>
+<section class="card welcome" id="welcome" aria-labelledby="welcome-title"><div class="card-body">
+  <h2 id="welcome-title">Start your round</h2>
+  <p class="lead">Three steps for every patient:</p>
+  <ol class="steps">
+    <li><span><b>Pick the patient</b> from the ward list. <b>Due</b> means not yet seen today.</span></li>
+    <li><span><b>Write today's review.</b> Tap the + phrases or type. Use <b>Carry forward</b> only after re-examining.</span></li>
+    <li><span><b>Save.</b> The note is then ready to copy, share or print, and you can open the next due patient.</span></li>
+  </ol>
+  <div class="actions"><button type="button" class="primary" id="startDue">Open next due patient →</button>
+    <button type="button" id="startNew">+ New admission</button></div>
+  <span class="rule">Use <b>New admission</b> only for a patient admitted today. If the patient is already on the ward, open them from the list. Never create a second record.</span>
+</div></section>
 <fieldset id="fields"><div class="main">
   <div class="stack">
     <div id="banner" class="banner" aria-live="polite"></div>
     <details class="card adm" id="admissionCard" open>
-      <summary class="card-head"><h2>Admission details</h2><span class="hint">tap to show or hide</span></summary>
-      <div class="card-body"><div class="grid">${fields_(ADMISSION)}</div>
-        <div class="actions"><button type="button" id="loadId">Load by admission ID</button></div></div>
+      <summary class="card-head"><span class="step">1</span><h2>Patient details</h2><span class="hint">tap to show or hide</span></summary>
+      <div class="card-body"><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
+        <div class="actions"><button type="button" id="loadId">Find by admission ID</button></div></div>
     </details>
     <details class="card adm op" id="operationCard" open>
-      <summary class="card-head"><h2>Operation</h2><span class="hint" id="opHint">add after surgery</span></summary>
+      <summary class="card-head"><span class="step">2</span><h2>Operation</h2><span class="hint" id="opHint">skip if not operated</span></summary>
       <div class="card-body"><div class="grid">${fields_(OPERATION)}</div></div>
     </details>
     <section class="card review" id="review-section" aria-labelledby="review-title">
-      <div class="card-head"><h2 id="review-title">Clinical review</h2>
+      <div class="card-head"><span class="step">3</span><h2 id="review-title">Today's review</h2>
         <span class="progress"><span id="progressText"></span><span class="bar"><i id="progressBar"></i></span></span></div>
       <div class="card-body">
         <div class="carry" id="carryBox" hidden><button type="button" id="carry">↺ Carry forward last exam and plan</button>
@@ -612,14 +652,17 @@ body.busy .save-btn .lbl::after{content:"…"}
     </section>
   </div>
   <section class="card note" id="note-section" aria-labelledby="note-title">
-    <div class="card-head"><h2 id="note-title">Note preview</h2></div>
+    <div class="card-head"><span class="step">4</span><h2 id="note-title">Note and save</h2></div>
     <div class="card-body">
+      <div class="after" id="afterSave" hidden>✓ Review saved
+        <div class="actions"><button type="button" class="primary" id="nextDue">Next due patient →</button>
+          <button type="button" id="againSame">Another review, same patient</button></div></div>
       <div class="actions note-actions">
         <button class="primary save-btn" type="submit"><span class="lbl">Save review</span><kbd>Ctrl S</kbd></button>
         <button type="button" id="copy">Copy</button>
         <button type="button" id="share">Share</button>
         <button type="button" id="print">Print</button>
-        <button type="button" id="fresh">New review</button>
+        <button type="button" id="fresh">Another review</button>
       </div>
       <pre id="preview" tabindex="0" aria-label="Generated note"></pre></div>
   </section>
@@ -629,6 +672,15 @@ body.busy .save-btn .lbl::after{content:"…"}
 </form>
 </div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div class="help" id="helpBox" hidden><section class="card" role="dialog" aria-labelledby="help-title">
+  <div class="card-head"><h2 id="help-title">How to use</h2><button type="button" class="icon" id="helpClose" aria-label="Close">✕</button></div>
+  <div class="card-body"><ol>
+    <li><b>Ward list:</b> tap a patient. Amber <b>Due</b> = not seen today, green = seen today.</li>
+    <li><b>New admission</b> only for a patient admitted today. Typing a name that is already on the ward shows a red warning; open the existing record instead.</li>
+    <li><b>Operation:</b> fill once after surgery. It appears in every later note with the POD.</li>
+    <li><b>Today's review:</b> tap + phrases to insert text. <b>Carry forward</b> copies the last exam in amber; edit it after re-examining.</li>
+    <li><b>Save</b> (Ctrl S), then <b>Next due patient</b>. Choose <b>Discharge assessment</b> to remove the patient from the list.</li>
+  </ol></div></section></div>
 <script>
 ${makeNote.toString()}
 (${client_.toString()})(${JSON.stringify(config).replace(/</g, '\\u003c')});
@@ -731,6 +783,7 @@ function client_(C) {
     fields.disabled = on;
     document.body.classList.toggle('busy', on);
     saveButtons.forEach(button => { button.disabled = on || saved; });
+    if (!on) renderBanner(read());
   }
 
   function fail(error) {
@@ -741,18 +794,22 @@ function client_(C) {
   function renderBanner(d) {
     const box = $('banner');
     box.replaceChildren();
-    el(box, 'strong', '', d.patientName || 'New patient');
+    el(box, 'strong', '', d.patientName || (current ? d.admissionId : 'New admission'));
     [d.age, d.sex, d.ward && 'Ward ' + d.ward, d.room && 'Room ' + d.room].filter(Boolean)
       .forEach(text => el(box, 'span', 'tag', text));
     const day = dayDiff(d.admissionDate, d.reviewAt);
     const pod = dayDiff(d.operationDate, d.reviewAt);
     if (day !== null) el(box, 'span', 'tag day', 'Day ' + (day + 1));
     if (pod !== null) el(box, 'span', 'tag pod', 'POD ' + pod);
+    const close = el(box, 'button', 'close', '✕ Close patient');
+    close.type = 'button';
+    close.onclick = closePatient;
     if (d.procedure) el(box, 'span', 'dx', 'Procedure: ' + d.procedure);
-    el(box, 'span', 'dx', d.workingDiagnosis || (current ? '' : 'Enter admission details, or pick a patient from the ward list.'));
+    el(box, 'span', 'dx', d.workingDiagnosis || (current ? '' : 'Step 1: enter the new patient’s details below.'));
   }
 
   function update() {
+    if (fields.disabled) return; // disabled controls are excluded from FormData
     const d = read();
     preview.textContent = makeNote(d);
     const n = C.notes.filter(filled).length;
@@ -761,7 +818,7 @@ function client_(C) {
     $('mProgress').textContent = n + '/' + C.notes.length + ' sections';
     renderBanner(d);
     $('opHint').textContent = d.operationDate || d.procedure
-      ? [dmy(d.operationDate), d.procedure].filter(Boolean).join(' · ').slice(0, 70) : 'add after surgery';
+      ? [dmy(d.operationDate), d.procedure].filter(Boolean).join(' · ').slice(0, 70) : 'skip if not operated';
     clearTimeout(draftTimer);
     draftTimer = setTimeout(saveDraft, 500);
   }
@@ -778,7 +835,7 @@ function client_(C) {
     $('rosterCount').textContent = active.length + ' active · ' + due + ' due';
     list.replaceChildren();
     if (!items.length) {
-      el(list, 'p', 'muted', roster.length ? 'No matching patients.' : 'No admissions yet. Use New patient.');
+      el(list, 'p', 'muted', roster.length ? 'No matching patients.' : 'No admissions yet. Use New admission.');
       return;
     }
     for (const p of items.slice(0, 80)) {
@@ -801,7 +858,7 @@ function client_(C) {
   function loadRoster() {
     google.script.run
       .withFailureHandler(error => { $('roster').replaceChildren(); el($('roster'), 'p', 'muted', 'Could not load the list: ' + error.message); })
-      .withSuccessHandler(list => { roster = list || []; renderRoster(); })
+      .withSuccessHandler(list => { roster = list || []; renderRoster(); checkDuplicate(); })
       .listAdmissions();
   }
 
@@ -827,6 +884,45 @@ function client_(C) {
     return saved || !C.notes.some(filled) || confirm('Discard the current unsaved review?');
   }
 
+  const norm = value => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const showForm = on => document.body.classList.toggle('idle', !on);
+  const isSeenToday = p => (p.lastAt || '').slice(0, 10) === cairoNow().slice(0, 10);
+
+  function nextDuePatient() {
+    return roster.find(p => !p.discharged && p.admissionId !== current && !isSeenToday(p));
+  }
+
+  function openNextDue() {
+    const next = nextDuePatient();
+    if (next) load(next.admissionId);
+    else toast('All patients on the ward list have been seen today ✓', 'success');
+  }
+
+  function closePatient() {
+    if (!canClear()) return;
+    clearDraft();
+    newAdmission(false);
+  }
+
+  // Warn before a second record is created for a patient already on the ward.
+  function checkDuplicate() {
+    const box = $('dupWarn');
+    const name = norm(form.elements.patientName.value);
+    const match = !current && name.length >= 4 ? roster.find(p => {
+      const other = norm(p.patientName);
+      return !p.discharged && other && (other.includes(name) || name.includes(other));
+    }) : null;
+    box.replaceChildren();
+    box.hidden = !match;
+    if (!match) return;
+    el(box, 'span', '', '⚠ ' + match.patientName + ' is already admitted' +
+      (match.ward ? ' (Ward ' + match.ward + (match.room ? ', Room ' + match.room : '') + ')' : '') +
+      '. Do not create a second record.');
+    const open = el(box, 'button', '', 'Open existing record');
+    open.type = 'button';
+    open.onclick = () => load(match.admissionId);
+  }
+
   function newReview() {
     for (const key of C.review) setVal(key, '');
     setVal('reviewAt', cairoNow());
@@ -836,10 +932,11 @@ function client_(C) {
     pendingPayload = null;
     warnedSaved = false;
     setSaved(false);
+    $('afterSave').hidden = true;
     update();
   }
 
-  function newAdmission() {
+  function newAdmission(show = true) {
     form.reset();
     current = null;
     history = [];
@@ -849,6 +946,12 @@ function client_(C) {
     renderHistory();
     renderRoster();
     newReview();
+    checkDuplicate();
+    showForm(show);
+    if (show) {
+      window.scrollTo({top: 0, behavior: 'smooth'});
+      form.elements.patientName.focus();
+    }
   }
 
   function applyAdmission(admission) {
@@ -862,7 +965,7 @@ function client_(C) {
     google.script.run.withFailureHandler(fail).withSuccessHandler(result => {
       busy(false);
       if (!result) {
-        toast('Admission ID not found. Use New patient to start a record.', 'error');
+        toast('Admission ID not found. Use New admission to start a record.', 'error');
         return;
       }
       form.reset();
@@ -871,7 +974,9 @@ function client_(C) {
       current = result.admission.admissionId;
       history = result.history || [];
       $('admissionCard').open = false;
-        renderHistory();
+      showForm(true);
+      checkDuplicate();
+      renderHistory();
       renderRoster();
       newReview();
       toast('Loaded ' + (result.admission.patientName || current) + (history.length ? ' · ' + history.length + ' previous review(s)' : '') + '.', 'success');
@@ -900,7 +1005,7 @@ function client_(C) {
 
   function submit() {
     if (saved) {
-      toast('This review is already saved. Use New review for another entry.', 'warn');
+      toast('This review is already saved. Use Another review, or Next due patient.', 'warn');
       return;
     }
     const invalid = form.querySelector('input:invalid, textarea:invalid, select:invalid');
@@ -938,6 +1043,8 @@ function client_(C) {
       current = values.admissionId;
       form.querySelectorAll('.carried').forEach(node => node.classList.remove('carried'));
       preview.textContent = result.note;
+      $('afterSave').hidden = false;
+      $('note-section').scrollIntoView({block: 'start', behavior: 'smooth'});
       renderHistory();
       clearDraft();
       loadRoster();
@@ -971,6 +1078,7 @@ function client_(C) {
     current = draft.current || null;
     if (draft.pending) pendingPayload = draft.values;
     $('admissionCard').open = !current;
+    showForm(true);
     update();
     toast('Unsaved draft restored.', 'warn');
     if (current) {
@@ -1014,9 +1122,10 @@ function client_(C) {
     const target = event.target;
     target.classList.remove('carried');
     if (target.tagName === 'TEXTAREA') grow(target);
+    if (target.name === 'patientName') checkDuplicate();
     if (saved && !warnedSaved && C.review.includes(target.name)) {
       warnedSaved = true;
-      toast('This review is already saved. Use New review to record changes.', 'warn');
+      toast('This review is already saved. Use Another review to record changes.', 'warn');
     }
     update();
   });
@@ -1047,7 +1156,14 @@ function client_(C) {
     card.addEventListener('toggle', () => card.querySelectorAll('textarea').forEach(grow));
   }
   $('fresh').onclick = () => { if (canClear()) newReview(); };
-  $('newPt').onclick = () => { if (!fields.disabled && canClear()) newAdmission(); };
+  $('newPt').onclick = () => { if (!fields.disabled && canClear()) newAdmission(true); };
+  $('startDue').onclick = openNextDue;
+  $('nextDue').onclick = openNextDue;
+  $('startNew').onclick = () => newAdmission(true);
+  $('againSame').onclick = () => { newReview(); $('review-section').scrollIntoView({block: 'start', behavior: 'smooth'}); };
+  $('helpBtn').onclick = () => { $('helpBox').hidden = false; };
+  $('helpClose').onclick = () => { $('helpBox').hidden = true; };
+  $('helpBox').addEventListener('click', event => { if (event.target === $('helpBox')) $('helpBox').hidden = true; });
   $('loadId').onclick = () => load(form.elements.admissionId.value.trim());
   $('carry').onclick = carryForward;
   $('copy').onclick = copyNote;
@@ -1080,7 +1196,7 @@ function client_(C) {
   const tick = () => { $('clock').textContent = when(cairoNow()) + ' · Cairo'; };
   tick();
   setInterval(() => { tick(); renderRoster(); }, 60000);
-  newAdmission();
+  newAdmission(false);
   restoreDraft();
   loadRoster();
 }
