@@ -11,6 +11,7 @@ const ADMISSION = [
   ['admissionDate', 'Admission date', 'date'],
   ['presentingComplaint', 'Presenting complaint', 'textarea'],
   ['workingDiagnosis', 'Working diagnosis', 'textarea'],
+  ['previousAdmissionId', 'Readmission of', 'hidden'],
 ];
 // Operative data: stored once per admission and shown in every follow-up note with the POD.
 const OPERATION = [
@@ -29,7 +30,7 @@ const REVIEW = [
   ['reviewAt', 'Review date and time (Cairo)', 'datetime-local', true],
   ['reviewType', 'Review type', ['Admission assessment', 'Daily round', 'Preoperative review',
     'Postoperative review', 'Discharge assessment', 'Other'], true],
-  ['intervalHistory', 'Follow-up Data', 'textarea', false, 'Symptoms, events, procedure or POD if relevant'],
+  ['intervalHistory', 'Today: complaints and events', 'textarea', false, 'e.g. pain controlled, no fever'],
   ['generalExam', 'General examination', 'textarea'],
   ['focusedExam', 'Focused examination', 'textarea', false,
     'Findings relevant to the specialty. Record unexamined items explicitly.'],
@@ -234,7 +235,8 @@ function listAdmissions() {
     const item = admissionFields_(rec);
     const last = latest[item.admissionId] || {at: '', type: '', count: 0};
     return {...item, lastAt: last.at, lastType: last.type, reviews: last.count,
-      discharged: last.type === 'Discharge assessment'};
+      discharged: last.type === 'Discharge assessment',
+      dischargedAt: last.type === 'Discharge assessment' ? last.at : ''};
   }).filter(item => item.admissionId)
     .sort((a, b) => b.lastAt.localeCompare(a.lastAt))
     .slice(0, 300);
@@ -277,7 +279,8 @@ function makeNote(data) {
     data.specialty, data.ward ? 'Ward ' + data.ward : '',
     data.room ? 'Room ' + data.room : '',
   ].filter(Boolean).join(' · ');
-  const dates = line('Admitted', dmy(data.admissionDate));
+  const dates = [line('Admitted', dmy(data.admissionDate)),
+    data.previousAdmissionId ? 'Readmission (previous admission ' + data.previousAdmissionId + ')' : ''].filter(Boolean).join(' · ');
   const hasOp = !!(data.operationDate || data.procedure || data.operativeFindings);
   const operated = hasOp ? [dmy(data.operationDate), data.surgeon ? 'Surgeon: ' + data.surgeon : ''].filter(Boolean).join(' · ') : '';
   const sections = [
@@ -288,7 +291,7 @@ function makeNote(data) {
      line('Operative findings', data.operativeFindings),
      line('Intraoperative events', data.intraopEvents),
      line('Postoperative instructions', data.postopInstructions)],
-    [line('Follow-up Data', data.intervalHistory),
+    [line('Interval history', data.intervalHistory),
      line('General examination', data.generalExam),
      line('Focused examination', data.focusedExam),
      line('Investigations', data.investigations)],
@@ -320,6 +323,10 @@ function saveReview(payload) {
     data[key] = value;
   }
   data.admissionId = admissionId_(data.admissionId);
+  if (data.previousAdmissionId) {
+    data.previousAdmissionId = admissionId_(data.previousAdmissionId);
+    if (data.previousAdmissionId === data.admissionId) throw new Error('A readmission needs a new admission ID.');
+  }
   if (data.admissionDate && !validDate(data.admissionDate)) throw new Error('Enter a valid admission date.');
   if (data.operationDate && !validDate(data.operationDate)) throw new Error('Enter a valid operation date.');
   if (!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.reviewAt) ||
@@ -360,6 +367,9 @@ function saveReview(payload) {
         }
       }
     } else {
+      if (data.previousAdmissionId && !find_(admissions, admissionHeaders, 'admissionId', data.previousAdmissionId)) {
+        throw new Error('Previous admission ' + data.previousAdmissionId + ' was not found.');
+      }
       writeRow_(admissions, admissionHeaders, data);
     }
 
@@ -380,6 +390,7 @@ function esc_(value) {
 function fields_(fields) {
   return fields.map(([key, label, type, required, help]) => {
     const id = 'f-' + key;
+    if (type === 'hidden') return '<input type="hidden" id="' + id + '" name="' + key + '">';
     const req = required ? ' required' : '';
     const star = required ? ' <b class="req">*</b>' : '';
     const hint = ' placeholder="' + (help ? esc_(help) : ' ') + '"';
@@ -625,12 +636,79 @@ body.idle .welcome{display:block}
   #preview{position:absolute;left:0;top:0;width:100%;max-height:none;overflow:visible;border:0;background:#fff;
     font-size:11pt;color:#000}
 }
+
+/* ===== Ali Kotb 2026 interface refresh: visual-only, retains existing Sheet APIs ===== */
+:root{--ink:#10243d;--muted:#5b6b83;--bg:#eef4fc;--blue:#2355df;--teal:#087b76;--r:20px}
+body{background:linear-gradient(125deg,#eff6ff 0%,#f7fbff 47%,#f0fdf9 100%);font-size:15px}
+.top{padding:15px clamp(14px,3vw,42px);background:linear-gradient(112deg,#102b54 0%,#274f99 54%,#087f88 100%);box-shadow:0 8px 28px #153a7133}
+.mark{background:#ffffff25;border-radius:14px;width:45px;height:45px;font-size:28px}
+.top h1{font-size:clamp(1.05rem,2.2vw,1.45rem);font-weight:800}
+.wrap{max-width:1550px;padding-top:22px}
+.app{grid-template-columns:280px minmax(0,1fr);gap:18px}
+.main{grid-template-columns:minmax(0,1.25fr) minmax(320px,.8fr);gap:18px}
+.stack{gap:16px}.card{border:1px solid #d8e5f5;box-shadow:0 8px 30px #143e7c0d;border-radius:20px}
+.card-head{padding:15px 19px;background:linear-gradient(110deg,#eaf0ff,#f5f8ff);color:#1c409a}
+.review .card-head{background:linear-gradient(105deg,#d9fbf1,#effdf9);color:#086e62}
+.op .card-head{background:linear-gradient(105deg,#fff0dc,#fff9ed);color:#965000}
+.note .card-head{background:linear-gradient(105deg,#eee7ff,#f9f6ff);color:#593aa4}
+.card-body{padding:17px 19px}
+h2{font-size:1.08rem;font-weight:800}.flabel{font-weight:700;color:#253855}
+input:not([type=radio]):not([type=checkbox]),textarea{background:#fbfdff;border:1.5px solid #d2dfed;border-radius:12px;padding:11px 13px;box-shadow:inset 0 1px 2px #12345608}
+input:not([type=radio]):not([type=checkbox]):focus,textarea:focus{border-color:#4a82ed;box-shadow:0 0 0 4px #245bd516;outline:none}
+textarea{min-height:76px} .grid{gap:13px 16px}
+button{border-radius:12px;transition:transform .13s ease,background .15s ease,box-shadow .15s ease}
+button:hover:not(:disabled){transform:translateY(-1px)}
+.primary{background:linear-gradient(110deg,#2459dc,#6549d8);box-shadow:0 5px 14px #3459dd32}
+.chip{background:#eff6ff;border:1px solid #d3e4ff;color:#2d5b97}.chip:hover:not(:disabled){background:#dff9f3;color:#0c796e}
+.roster-card{top:86px;max-height:calc(100vh - 108px)}.pt{padding:12px;border-radius:13px;background:white;box-shadow:0 2px 7px #102b5408}
+.pt.active{background:#edf4ff;border-color:#5680e8}.pt-name{font-size:.96rem}
+.banner{background:linear-gradient(95deg,#ffffff,#eef7ff);border-inline-start:6px solid #2459d9;padding:14px 16px}
+.note-actions{top:72px}.note pre{background:#fbfaff;line-height:1.75}
+/* New one-tap navigation between the three stages of a clinical encounter */
+.quicknav{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:15px;padding:11px;background:#ffffffea;border:1px solid #dce8f4;border-radius:18px;box-shadow:0 3px 18px #173b7020}
+.quicknav .navlabel{font-size:.76rem;font-weight:800;color:#60738d;margin:0 7px}
+.quicknav button{background:#f1f6ff;border:1px solid #d8e4fa;color:#27466f;border-radius:999px;min-height:35px;padding:6px 13px;font-size:.82rem}
+.quicknav button[data-target="review-section"]{background:#e0faf1;border-color:#b8ecdb;color:#076a5d}
+.quicknav button[data-target="note-section"]{background:#f1ebff;border-color:#dfcffc;color:#5b42a0}
+.quicknav button:hover{box-shadow:0 4px 12px #224e981f}
+.section-sub{margin:-2px 0 12px;color:#72819a;font-size:.8rem}
+body.notips .howto{display:none}
+/* Readability and consistently visible clinical guidance */
+.workflow-explain{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;padding:13px 15px;background:linear-gradient(110deg,#ecfdf5,#eff6ff);border:1px solid #c5e7e1;border-radius:15px;color:#184e61;font-size:.88rem}
+.workflow-explain strong{font-size:.95rem;color:#0e475b;margin-right:6px}
+.workflow-explain span{background:#fff;border:1px solid #d4e7ef;border-radius:9px;padding:6px 10px;font-weight:700}
+.howto{display:block;font-size:.9rem;line-height:1.65;padding:13px 15px 13px 34px;background:#f0f7ff;color:#264563;border-left:4px solid #4682e3;border-radius:12px}
+.howto b{color:#0b3e8a}
+.card-head h2{font-size:1.15rem}
+.flabel{font-size:.95rem}
+.pill span{min-height:42px;font-size:.92rem}
+.chip{min-height:34px;font-size:.83rem}
+.quicknav button{font-size:.9rem;font-weight:750;min-height:42px}
+.review .card-body{background:linear-gradient(#fff,#fcfffe)}
+#operationCard:not([open])>.card-head{border-bottom:0}
+#operationCard:not([open])>.card-head::after{content:'Click to enter operative details';font-size:.76rem;font-weight:600;color:#8a5000}
+@media(max-width:650px){.workflow-explain{gap:6px}.workflow-explain span{flex:1 1 44%;font-size:.78rem}.howto{font-size:.87rem}.card-head h2{font-size:1.04rem}}
+body.idle .quicknav{display:none}
+@media(max-width:1180px){.app{grid-template-columns:1fr}.roster-card{position:static;max-height:none}.quicknav{position:relative}}
+@media(max-width:860px){.main{grid-template-columns:1fr}.note-actions{top:0}}
+@media(max-width:520px){.top{padding:10px 12px}.top-actions{gap:5px}.quicknav{gap:5px;padding:9px}.quicknav .navlabel{display:none}.quicknav button{padding:7px 10px;flex:1 1 auto}.card-body{padding:13px}.wrap{padding-top:12px}.grid{grid-template-columns:1fr}}
+@media print{.quicknav{display:none}}
+/* Simplified layout: one path, fewer competing controls */
+.review .progress,#fresh,.note-actions kbd{display:none}
+.brand>div{min-width:0}.top-actions{flex:0 0 auto}
+@media(max-width:520px){.top h1{font-size:.98rem}.mark{width:34px;height:34px;flex-basis:34px;font-size:22px}}
+.workflow-explain,.quicknav{display:none}
+.welcome .steps li{font-size:1.02rem}
+.howto{padding:9px 12px 9px 32px;font-size:.88rem;line-height:1.5}
+.howto::before{top:9px}
+.note-actions .save-btn{min-height:50px;font-size:1.02rem}
+.tag.off{background:#eef1f5;color:#56657a}.tag.readm{background:#fff0e0;color:#a14d00}
+.banner .readmit{background:linear-gradient(110deg,#0f9f7a,#087f88);color:#fff;border-color:transparent}
 </style></head><body>
 <header class="top">
   <div class="brand"><span class="mark" aria-hidden="true">+</span>
     <div><h1>${TITLE}</h1><span id="clock"></span></div></div>
-  <div class="top-actions"><button type="button" id="tipsBtn" class="ghost" aria-pressed="true">Tips: on</button>
-  <button type="button" id="helpBtn" class="ghost" aria-label="How to use">?</button>
+  <div class="top-actions"><button type="button" id="helpBtn" class="ghost" aria-label="How to use">?</button>
   <button type="button" id="newPt" class="ghost">+ <span class="lbl">New admission</span></button></div>
 </header>
 <div class="wrap"><div class="app">
@@ -640,7 +718,6 @@ body.idle .welcome{display:block}
   <div class="card-body">
     <div class="round" id="roundBox"><div class="round-top"><b id="roundText">Today's round</b><span id="roundPct">0%</span></div>
       <div class="round-bar"><i id="roundBar"></i></div><small id="roundSub"></small></div>
-    <p class="howto">Tap a patient to open the record. <b>Due</b> (amber) = not seen today; <b>Seen today</b> (green) = reviewed. Search by name, ward, room or diagnosis. Discharged patients are hidden; tick <b>Show discharged</b> to find them.</p>
     <input id="search" type="search" placeholder="Search name, ID, ward, diagnosis ( / )" aria-label="Search patients">
     <label class="toggle"><input type="checkbox" id="showDischarged"> Show discharged</label>
     <div id="roster" class="roster"><p class="muted">Loading patients…</p></div>
@@ -649,33 +726,33 @@ body.idle .welcome{display:block}
 <form id="form" autocomplete="off" novalidate>
 <section class="card welcome" id="welcome" aria-labelledby="welcome-title"><div class="card-body">
   <h2 id="welcome-title">Start your round</h2>
-  <p class="lead">Three steps for every patient:</p>
+  <p class="lead">Every patient, every day: 3 steps.</p>
   <ol class="steps">
-    <li><span><b>Pick the patient</b> from the ward list. <b>Due</b> means not yet seen today.</span></li>
-    <li><span><b>Write today's review.</b> Tap the + phrases or type. Use <b>Carry forward</b> only after re-examining.</span></li>
-    <li><span><b>Save.</b> The note is then ready to copy, share or print, and you can open the next due patient.</span></li>
+    <li><span><b>Tap the patient</b> in the ward list. <b>Amber</b> = not seen today.</span></li>
+    <li><span><b>Write today's findings.</b> Tap the <b>+</b> phrases or type.</span></li>
+    <li><span><b>Press Save.</b> Then go to the next patient.</span></li>
   </ol>
   <div class="actions"><button type="button" class="primary" id="startDue">Open next due patient →</button>
     <button type="button" id="startNew">+ New admission</button></div>
-  <span class="rule">Use <b>New admission</b> only for a patient admitted today. If the patient is already on the ward, open them from the list. Never create a second record.</span>
+  <span class="rule"><b>New admission</b> is only for a patient admitted today. Patient already on the ward? Tap them in the list.</span>
 </div></section>
 <fieldset id="fields"><div class="main">
   <div class="stack">
     <div id="banner" class="banner" aria-live="polite"></div>
     <details class="card adm" id="admissionCard" open>
-      <summary class="card-head"><span class="step" id="step1">1</span><h2>Patient details</h2><span class="hint">tap to show or hide</span></summary>
-      <div class="card-body"><p class="howto"><b>New admission:</b> fill name, age, sex, ward, room, admission date, presenting complaint and working diagnosis. <b>Existing patient:</b> details are already filled; change only what changed (e.g. new room or updated diagnosis). A blank field keeps its saved value.</p><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
+      <summary class="card-head"><span class="step" id="step1">1</span><h2>Patient details</h2><span class="hint">tap to edit</span></summary>
+      <div class="card-body"><p class="howto">Already filled for existing patients: change only what changed (e.g. room).</p><div class="dup" id="dupWarn" hidden></div><div class="grid">${fields_(ADMISSION)}</div>
         <div class="actions"><button type="button" id="loadId">Find by admission ID</button></div></div>
     </details>
     <details class="card adm op" id="operationCard" open>
-      <summary class="card-head"><span class="step" id="step2">2</span><h2>Operation</h2><span class="hint" id="opHint">skip if not operated</span></summary>
-      <div class="card-body"><p class="howto">Fill <b>once, after surgery</b>: date, procedure, findings, intraoperative events and postoperative instructions. It then appears in every later note with the <b>POD</b> calculated automatically. Leave empty if the patient was not operated.</p><div class="grid">${fields_(OPERATION)}</div></div>
+      <summary class="card-head"><span class="step" id="step2">2</span><h2>Operation · optional</h2><span class="hint" id="opHint">Optional · open if operated</span></summary>
+      <div class="card-body"><p class="howto">Fill <b>once</b> after surgery. Leave empty if not operated.</p><div class="grid">${fields_(OPERATION)}</div></div>
     </details>
     <section class="card review" id="review-section" aria-labelledby="review-title">
       <div class="card-head"><span class="step" id="step3">3</span><h2 id="review-title">Today's review</h2>
         <span class="progress"><span id="progressText"></span><span class="bar"><i id="progressBar"></i></span></span></div>
       <div class="card-body">
-        <p class="howto">1) Check the date and time. 2) Choose the review type. 3) Write today's findings; tap the <b>+</b> phrases to insert text. <b>Carry forward</b> copies the last exam in amber: re-examine and edit it before saving. On the day of discharge choose <b>Discharge assessment</b>; it removes the patient from the ward list.</p>
+        <p class="howto">Tap <b>+</b> phrases or type. On the day the patient leaves, choose <b>Discharge assessment</b>.</p>
         <div class="carry" id="carryBox" hidden><button type="button" id="carry">↺ Carry forward last exam and plan</button>
           <small>Fills empty fields only. Amber fields must be checked before saving.</small></div>
         <div class="grid">${fields_(REVIEW)}</div>
@@ -683,13 +760,13 @@ body.idle .welcome{display:block}
     </section>
     <section class="card hist" id="historyCard" hidden aria-labelledby="hist-title">
       <div class="card-head"><h2 id="hist-title">Previous reviews</h2></div>
-      <div class="card-body"><p class="howto">Tap a date to read an earlier note. Compare with today before writing the assessment.</p><div id="history"></div></div>
+      <div class="card-body"><div id="history"></div></div>
     </section>
   </div>
   <section class="card note" id="note-section" aria-labelledby="note-title">
     <div class="card-head"><span class="step" id="step4">4</span><h2 id="note-title">Note and save</h2></div>
     <div class="card-body">
-      <p class="howto">The note builds itself as you type. Read it, then press <b>Save review</b> (Ctrl S). After saving: <b>Copy</b>, <b>Share</b> or <b>Print</b>, then <b>Next due patient</b>. A saved note cannot be edited; use <b>Another review</b> to add a correction.</p>
+      <p class="howto">Read the note, then press <b>Save review</b>.</p>
       <div class="after" id="afterSave" hidden>✓ Review saved
         <div class="actions"><button type="button" class="primary" id="nextDue">Next due patient →</button>
           <button type="button" id="againSame">Another review, same patient</button></div></div>
@@ -728,6 +805,15 @@ ${makeNote.toString()}
 function client_(C) {
   const $ = id => document.getElementById(id);
   const form = $('form');
+  // Quick-stage navigation; open collapsed cards before scrolling.
+  document.querySelectorAll('.quicknav [data-target]').forEach(button => {
+    button.addEventListener('click', () => {
+      const target = $(button.dataset.target);
+      if (!target) return;
+      if (target.tagName === 'DETAILS') target.open = true;
+      target.scrollIntoView({block: 'start', behavior: 'smooth'});
+    });
+  });
   const fields = $('fields');
   const preview = $('preview');
   const saveButtons = [...document.querySelectorAll('.save-btn')];
@@ -841,6 +927,14 @@ function client_(C) {
     const close = el(box, 'button', 'close', '✕ Close patient');
     close.type = 'button';
     close.onclick = closePatient;
+    const entry = current && roster.find(p => p.admissionId === current);
+    if (entry && entry.discharged && !saved) {
+      el(box, 'span', 'tag off', 'Discharged ' + dmy(entry.dischargedAt));
+      const re = el(box, 'button', 'close readmit', '↻ Readmit this patient');
+      re.type = 'button';
+      re.onclick = () => startReadmission(entry);
+    }
+    if (d.previousAdmissionId) el(box, 'span', 'tag readm', 'Readmission');
     if (d.procedure) el(box, 'span', 'dx', 'Procedure: ' + d.procedure);
     el(box, 'span', 'dx', d.workingDiagnosis || (current ? '' : 'Step 1: enter the new patient’s details below.'));
   }
@@ -888,9 +982,9 @@ function client_(C) {
       item.type = 'button';
       el(item, 'span', 'pt-name', p.patientName || p.admissionId);
       el(item, 'span', 'badge ' + ({off: 'off', seen: 'ok', postop: 'postop', due: 'due'})[status],
-        ({off: 'Discharged', seen: 'Seen today ✓', postop: 'POD ' + pod + ' · first', due: 'Due'})[status]);
+        ({off: 'Discharged ' + dmy(p.dischargedAt).slice(0, 5), seen: 'Seen today ✓', postop: 'POD ' + pod + ' · first', due: 'Due'})[status]);
       el(item, 'span', 'pt-meta', [p.ward && 'Ward ' + p.ward, p.room && 'Room ' + p.room,
-        day !== null && 'Day ' + (day + 1), pod !== null && 'POD ' + pod].filter(Boolean).join(' · ') || p.admissionId);
+        p.previousAdmissionId && 'Readmission', day !== null && 'Day ' + (day + 1), pod !== null && 'POD ' + pod].filter(Boolean).join(' · ') || p.admissionId);
       if (p.workingDiagnosis) el(item, 'span', 'pt-dx', p.workingDiagnosis);
       if (p.lastAt) el(item, 'span', 'pt-meta', 'Last: ' + (p.lastType || 'Review') + ' · ' + when(p.lastAt));
       item.onclick = () => load(p.admissionId);
@@ -1014,7 +1108,19 @@ function client_(C) {
       return !p.discharged && other && (other.includes(name) || name.includes(other));
     }) : null;
     box.replaceChildren();
-    box.hidden = !match;
+    const gone = !match && !current && name.length >= 4 && !form.elements.previousAdmissionId.value ? roster.find(p => {
+      const other = norm(p.patientName);
+      return p.discharged && other && (other.includes(name) || name.includes(other));
+    }) : null;
+    box.hidden = !match && !gone;
+    if (gone) {
+      el(box, 'span', '', '↻ ' + gone.patientName + ' was discharged' + (gone.dischargedAt ? ' on ' + dmy(gone.dischargedAt) : '') +
+        '. If this is the same patient coming back, use Readmit to link both stays.');
+      const re = el(box, 'button', '', 'Readmit ' + gone.patientName.split(' ')[0]);
+      re.type = 'button';
+      re.onclick = () => startReadmission(gone);
+      return;
+    }
     if (!match) return;
     el(box, 'span', '', '⚠ ' + match.patientName + ' is already admitted' +
       (match.ward ? ' (Ward ' + match.ward + (match.room ? ', Room ' + match.room : '') + ')' : '') +
@@ -1022,6 +1128,34 @@ function client_(C) {
     const open = el(box, 'button', '', 'Open existing record');
     open.type = 'button';
     open.onclick = () => load(match.admissionId);
+  }
+
+  // Readmission: a new admission record for a discharged patient, linked to the previous stay.
+  function startReadmission(p) {
+    if (!canClear()) return;
+    busy(true);
+    toast('Opening previous admission…');
+    google.script.run.withFailureHandler(fail).withSuccessHandler(result => {
+      busy(false);
+      if (!result) {
+        toast('Previous admission not found.', 'error');
+        return;
+      }
+      const old = result.admission;
+      newAdmission(true);
+      for (const key of ['patientName', 'age', 'sex', 'specialty']) setVal(key, old[key] || '');
+      setVal('previousAdmissionId', old.admissionId);
+      setVal('admissionDate', cairoNow().slice(0, 10));
+      history = result.history || [];
+      renderHistory();
+      $('carryBox').hidden = true;
+      setVal('reviewType', 'Admission assessment');
+      checkDuplicate();
+      update();
+      form.elements.ward.focus();
+      toast('Readmission of ' + (old.patientName || old.admissionId) +
+        ' started. Previous stay linked; enter ward, room, complaint and diagnosis.', 'success');
+    }).loadAdmission(p.admissionId);
   }
 
   function newReview() {
@@ -1042,8 +1176,11 @@ function client_(C) {
     current = null;
     history = [];
     setVal('admissionId', makeId());
+    setVal('previousAdmissionId', '');
     setVal('surgeon', C.surgeon);
     $('admissionCard').open = true;
+    // Show operation details only when there is recorded operative information.
+    $('operationCard').open = false;
     renderHistory();
     renderRoster();
     newReview();
@@ -1075,6 +1212,7 @@ function client_(C) {
       current = result.admission.admissionId;
       history = result.history || [];
       $('admissionCard').open = false;
+      $('operationCard').open = !!(result.admission.procedure || result.admission.operationDate);
       showForm(true);
       checkDuplicate();
       renderHistory();
@@ -1263,16 +1401,6 @@ function client_(C) {
   $('nextDue').onclick = openNextDue;
   $('startNew').onclick = () => newAdmission(true);
   $('againSame').onclick = () => { newReview(); $('review-section').scrollIntoView({block: 'start', behavior: 'smooth'}); };
-  const setTips = on => {
-    document.body.classList.toggle('notips', !on);
-    $('tipsBtn').textContent = 'Tips: ' + (on ? 'on' : 'off');
-    $('tipsBtn').setAttribute('aria-pressed', String(on));
-    try { localStorage.setItem('rounds-tips', on ? '1' : '0'); } catch (error) { /* storage unavailable */ }
-  };
-  let tipsOn = true;
-  try { tipsOn = localStorage.getItem('rounds-tips') !== '0'; } catch (error) { /* storage unavailable */ }
-  setTips(tipsOn);
-  $('tipsBtn').onclick = () => setTips(document.body.classList.contains('notips'));
   $('helpBtn').onclick = () => { $('helpBox').hidden = false; };
   $('helpClose').onclick = () => { $('helpBox').hidden = true; };
   $('helpBox').addEventListener('click', event => { if (event.target === $('helpBox')) $('helpBox').hidden = true; });
